@@ -32,4 +32,11 @@ espera a la gráfica (14–16 ms): se turnan en vez de trabajar a la vez.
 
 Preset recomendado: `presets/afk/AFK_4_Recomendado.bat`.
 
+## Actualización 1-12-2026: ReVIctory va mejor en este PC
+
+Con [ReVIctory](https://github.com/ReTerryDavis/ReVIctory) compilado para Zen 4, con la mejora de
+memoria (PR #3 de FeelsGoodMan2) y la luz corregida: 28,3 / 24,3 / 22,4 / 19,5 fps reales según
+la carga de la escena, frente a 22,8 / 19,5 / 16,1 / 16,6 con AFK-VI. Scripts e instrucciones en
+[revictory/](revictory/README.md).
+
 Detalles, problemas conocidos e instrucciones: [README.md](README.md).

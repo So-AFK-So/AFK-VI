@@ -50,6 +50,27 @@ authors'.
 | Indirect light: the three `PS_IntegrateEnvBRDF` programs may loop 4,096 times instead of 128, so the environment BRDF table gets written | `VICTORY_LONG_LOOPS` (on; `0` turns it off) | VIctory-Neo, found by gtport646 | on; played 30+ min, no device lost, no frame cost seen. Picture check still to do |
 | Write faults ask about one page, not a whole region of memory | `VICTORY_PAGE_ASK` (on; `0` turns it off) | VIctory-Neo | **no gain measured here**: the write watch's own time was the same with it on (0.99 ms a frame) and off (0.85 ms). Off in the presets |
 
+## Update 2026-12-01: ReVIctory is faster on this PC
+
+Same PC, same route, rendered fps by draws per frame. ReVIctory ran the Series X profile
+(2560×1440 rendered, FSR quality, FSR 4 frame generation, capped at 30), which is more work
+for the card than this build's Series S profile.
+
+| Draws per frame | AFK-VI (AFK_4) | ReVIctory `diag` | ReVIctory release, Zen 4 + PR #3 + light fix |
+|---|---:|---:|---:|
+| 1,000–4,000 | 22.8 | 27.3 | **28.3** |
+| 4,000–6,000 | 19.5 | 22.2 | **24.3** |
+| 6,000–8,000 | 16.1 | 18.4–20.6 | **22.4** |
+| 8,000+ | 16.6 | 17.4–18.0 | **19.5** |
+
+27 minutes for the last column, no crash; few long hitches felt (some on the road; the
+release build has no counters to measure them). FSR *balanced* (2258×1270) instead of
+*quality* gave the same rates within noise (CPU-bound), so quality stays.
+
+**This is now the recommended setup:** see [revictory/](revictory/README.md). Known there:
+faces sometimes lose their skin for a while; bright dust specks indoors; interiors lit by
+lamps are dark (ReVIctory's F7 raises its fill light).
+
 ## Test log
 
 **2026-12-01**, same PC, same day, back to back (rendered fps by draws per frame):
