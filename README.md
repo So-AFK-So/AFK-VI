@@ -1,93 +1,87 @@
-<p align="center">
-  <b>English</b> · <a href="README.ru.md">Русский</a>
-</p>
+# AFK-VI
 
-# RAZDA4A XEN — Active Release Source Branch (`release/stage38-main`, Wave 15)
+A personal build of [RAZDA4A XEN](https://github.com/crossducking/RAZDA4A-XEN) Wave 15
+(itself a fork of [Marvisak/VIctory](https://github.com/Marvisak/VIctory)), tuned and
+measured on **one PC: Radeon RX 9070 XT 16 GB + Ryzen 7 7800X3D + 32 GB RAM, Windows**.
+The goal is a frame rate that stays even, not a high peak.
 
-> **Just want to play?** Ready-to-run binaries, the `.NET 8 WPF` GUI launcher, DLLs, and presets live on **[`main`](https://github.com/crossducking/RAZDA4A-XEN/tree/main)** ([Download `main.zip`](https://github.com/crossducking/RAZDA4A-XEN/archive/refs/heads/main.zip)).
-> This **`release/stage38-main`** branch holds 100% of the open-source Rust runtime, WPF launcher source code, presets, telemetry, and tests backing the active **Wave 15** release on `main`.
+> **No game files, keys, executables or assets are here, and none will be.** You need
+> your own dump of the game. Not affiliated with or endorsed by Rockstar Games,
+> Take-Two or Microsoft. Source only, GPL-3.0-or-later like the code it comes from.
 
-## Repository Layout
+[Leer en español](README.es.md)
 
-| Path | Role |
-|---|---|
-| `apps/victory/` | Main runtime executable (`RAZDA4A_XEN.exe` / `victory.exe`) |
-| `crates/victory-gpu/` | D3D12 translation layer, command-list workers (`thin`), `TemplateTable` / 128-bit `FreshTable` descriptor caching, `Deferred` upload pools, ARX `CARD_COMPARE`, FSR 3.1.6 FG & FSR 4.1.2 ML, HUD/banner & 120-column telemetry |
-| `crates/victory-hle/` | Console HLE (`xmem` batched scatter mapping, `audio` XMA decoder, `gameinput`, `bink` skip-intro hook, virtualized thread affinity) |
-| `crates/victory-formats/` | Console texture & buffer format layouts + `O(1)` 10-bit Huffman XMA VLC |
-| `tools/launcher/` | `.NET 8 WPF` GUI launcher (`RAZDA4A XEN Launcher.exe`, zero external NuGet dependencies) |
-| `xtask/` | Build & CI guards: `agility` (D3D12 Agility SDK), `policy` (asset/trademark guard), `switches` (doc/code switch sync) |
-| `presets/`, `RAZDA4A XEN.bat`, `launcher_ui.ps1` | Clean Main presets (`1_Main_Native_Zero_Latency.bat`, `2_Main_FrameGen_2x_Smooth.bat`, `4_Safe_Mode_8GB_12GB_VRAM.bat`) & fallback PowerShell launcher |
-| `docs/` | Architecture, asset policy, README governance (`docs/README-RULES.md`), and benchmark checkpoints (`docs/reports/`) |
+## Status (2026-12-01)
 
-## Building & Launching the Active Working Version (Wave 15)
+Measured on the PC above, Series S profile, FSR 3.1 frame generation (HUD kept out),
+release build compiled for Zen 4 (`target-cpu=znver4`, fat LTO) with profile-guided
+optimisation (PGO). Rendered (real) frame rate, grouped by draws per frame from the
+runtime's own log, about 9 minutes of on-foot and driving play:
 
-### Prerequisites
-- **Windows 10/11 x64**
-- **Rust MSVC toolchain** (see `rust-toolchain.toml` — never use `-gnu`)
-- **`.NET 8 SDK`** (only required if rebuilding `RAZDA4A XEN Launcher.exe`)
+| Draws per frame | Rendered fps |
+|---|---:|
+| 1,000–4,000 | 23.3 |
+| 4,000–6,000 | 21.1 |
+| 6,000–8,000 | 18.9 |
+| 8,000+ | 17.8 |
+| **All action** | **20.2** (about 40 shown with frame generation) |
 
-### 1. Build the D3D12 Runtime (`victory.exe` -> `RAZDA4A_XEN.exe`)
+**This is not a steady 30 fps.** Why, from the same logs: per frame the CPU prepares
+the frame's work for the card (19–27 ms, rising with draws), then waits for the card
+(14–16 ms); the card sits idle while the CPU prepares. The two take turns instead of
+working at the same time. Letting the title move on before the frame's results are back
+gave exploded geometry for one frame here, so that is off.
 
-```powershell
-# Fetch Windows 10 D3D12 Agility SDK (once per fresh checkout)
-cargo xtask agility
+For comparison, another build measured on the same CPU and GPU
+([IHLAMUR123/victory-rdna4-9070xt](https://github.com/IHLAMUR123/victory-rdna4-9070xt))
+reports 19–20 fps at 5,800–6,200 draws, 18.5 at 6–9k and 16.8 at 8–12k (Series X).
 
-# Portable x86-64-v3 release build (AMD Zen 2-5 & Intel Haswell-Arrow Lake)
-$env:RUSTFLAGS = "-C target-cpu=x86-64-v3"
-cargo build --release --locked --bin victory
-```
+## What this build changes
 
-Output binary: `target\release\victory.exe`. Copy it into your release folder as `RAZDA4A_XEN.exe` alongside `D3D12\`, `fidelityfx\`, and `presets\`.
+Each change names where it comes from. Ones marked *untested here* compile and pass the
+shader tests, but have not been played on this PC yet; figures for them are their
+authors'.
 
-### 2. Build the `.NET 8 WPF` GUI Launcher (`RAZDA4A XEN Launcher.exe`)
+| Change | Switch | Source | State |
+|---|---|---|---|
+| Zen 4 build, fat LTO, PGO (counters written every 60 s so a killed process still leaves a profile) | `compilar_pgo.ps1`, `--cfg salah_pgo` | this build | measured above |
+| Present lag: the present waits only for what was queued before it (mode 2) | `VICTORY_PRESENT_LAG=2` | this build | played: no broken geometry; small gain. Mode 1 broke geometry and is not used |
+| Adaptive pace: holds a whole frame rate the scene keeps and tells the title that rate | `VICTORY_PACE=1` (needs `VICTORY_FRAME_INTERVAL_MS=16.667`) | VIctory-Neo (`play --smooth`) | *untested here*; Neo measured frame-to-frame spread about halved for 2–3 fps |
+| Indirect light: the three `PS_IntegrateEnvBRDF` programs may loop 4,096 times instead of 128, so the environment BRDF table gets written | `VICTORY_LONG_LOOPS` (on; `0` turns it off) | VIctory-Neo, found by gtport646 | *untested here*; the same three shader hashes appear in this title's logs |
+| Write faults ask about one page, not a whole region of memory | `VICTORY_PAGE_ASK` (on; `0` turns it off) | VIctory-Neo | *untested here*; Neo measured 17 → 3 ms a frame of the title's threads |
 
-```powershell
-dotnet publish tools\launcher\Razda4aXen.Launcher.csproj `
-  -c Release -r win-x64 --self-contained false `
-  -p:PublishSingleFile=true
-```
+## Known issues
 
-### 3. How to Launch (Active Main Profile)
+- Not 30 fps everywhere; dense city streets sit at 17–19 rendered fps.
+- Faces sometimes stretch for a moment while their pipelines are still being made.
+- One compute pipeline is never made: AMD's shader compiler crashes on it every run
+  (caught, the work is skipped).
+- AMD Fluid Motion Frames (AFMF) must be **off**, globally and in the game's profile:
+  with it on, presents blocked 63–85 ms a frame here.
+- With 32 GB of RAM the game runs close to the limit: close browsers and Discord first.
 
-1. Place `RAZDA4A_XEN.exe` (or `target\release\victory.exe` renamed to `RAZDA4A_XEN.exe`) in the bundle root next to `D3D12\`, `fidelityfx\`, `presets\`, `RAZDA4A XEN Launcher.exe`, and `RAZDA4A XEN.bat`.
-2. Start **`RAZDA4A XEN Launcher.exe`** (or **`RAZDA4A XEN.bat`** if `.NET 8` is not installed) — never launch the unpacked title executable directly.
-3. Select your unpacked title `.exe`, click **Warm Shaders** (or run `warm_shaders.bat`) once after your first brief boot, keep the default **Main** profile selected:
-   - **Pure Native (default / `presets\1_Main_Native_Zero_Latency.bat`):** lowest input latency (`VICTORY_FIDELITYFX_FRAMEGEN=0`, `VICTORY_SUBMIT_FRAMES=2`, `VICTORY_THIN_THREADS=5`, 16 GB SAM + sparse NVMe backing).
-   - **Smooth 2x FrameGen (check Frame Generation / `presets\2_Main_FrameGen_2x_Smooth.bat`):** FSR 3.1.6 HUDLess Frame Generation with host EMA frame pacing (`VICTORY_FIDELITYFX_FRAMEGEN=1`, `VICTORY_FRAMEGEN_EMA=1`, `VICTORY_SUBMIT_FRAMES=1`).
-   - **8 GB VRAM Safe Mode (`presets\4_Safe_Mode_8GB_12GB_VRAM.bat`):** bounded residency profile for 8 GB cards.
-4. Optional telemetry for profiling: set `VICTORY_PHASE2_PROFILE=1` and `VICTORY_FRAME_CSV=logs\frames.csv` to record the 120-column per-frame CSV + 5s `PHASE2_FLAGS` summaries.
-5. In-game controls: **`F2`** or **`~`** toggles mouse-look (`Esc` unlocks cursor), **`F3`** toggles the dual `NATIVE / FG` HUD.
+## Use
 
-### 4. Mandatory Verification Checks
+1. Install RAZDA4A XEN Wave 15 as its own instructions say ([docs/README-RAZDA4A.md](docs/README-RAZDA4A.md)).
+2. Install Rust and the MSVC build tools, then from this folder:
 
-```powershell
-# Asset policy + switch documentation sync (MUST pass before every commit/PR)
-cargo test --offline --locked -p xtask
-cargo xtask policy
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File .\compilar_estable.ps1 -Destino "C:\path\to\RAZDA4A-XEN"
+   ```
 
-# Targeted unit tests
-cargo test --offline --locked -p victory-formats --lib xma::
-cargo test --offline --locked -p victory-hle --lib -- xmem:: gameinput::
-cargo test --offline --locked -p victory-gpu --lib -- the_wide_hash_is_the_plain_one record_hash_tests
-```
+   It builds `RAZDA4A_XEN_estable.exe` into that folder (`compilar_pgo.ps1 -Paso 1|2`
+   makes the PGO build).
+3. Copy `presets\afk\AFK_3_Estable.bat` into the same folder and run it. Its log goes to
+   `logs\estable.log`.
 
-## Development Workflow & Rules
+## Credits
 
-- **One commit = one atomic change.** Never mix refactoring, optimization, and unrelated fixes in one commit.
-- **Honest A/B benchmarking:** Always measure **Native FPS (FG OFF)** separately from **Displayed FPS (FSR FG 2x)** on identical warm-cache runs and record verdicts in `docs/reports/checkpoint-NN.md`.
-- **Zero proprietary content:** Never commit game files, SDK headers, personal paths, or trademarked game/studio names — enforced by [`docs/asset-policy.md`](docs/asset-policy.md) and `cargo xtask policy`.
-- **Separate `main` vs `dev` READMEs:** Never copy `dev` README onto `main` or vice-versa; every push to `main` must update the user-facing EN/RU READMEs, `WAVE.json`, `SHA256SUMS.txt`, and `docs/{en,ru}/`. Full rules: [`docs/README-RULES.md`](docs/README-RULES.md).
-- **Agent engineering manual:** [`AGENTS.md`](AGENTS.md).
+- **crossducking** and contributors: RAZDA4A XEN, the base of everything here.
+- **Marvisak** and contributors: VIctory.
+- **[VIctory-Neo](https://github.com/KyleS98/VIctory-Neo)** and **gtport646**: adaptive pace, long loops, one-page fault questions.
+- **Frutiger2**, **mavis-9070xt**, **Vice-Tay**: their published measurements guided what
+  was and was not tried.
 
-## Key Engineering Docs
+## License
 
-- [`docs/architecture.md`](docs/architecture.md) — runtime & GPU pipeline architecture
-- [`docs/asset-policy.md`](docs/asset-policy.md) — strict clean-room repository rules
-- [`docs/README-RULES.md`](docs/README-RULES.md) — README governance for `main` and `dev`
-- [`docs/GUI-LAUNCHER-SPEC.md`](docs/GUI-LAUNCHER-SPEC.md) — WPF launcher design & safety contract
-- [`docs/reports/checkpoint-02.md`](docs/reports/checkpoint-02.md) — latest Wave 13 benchmarks & A/B verdicts
-
-## License & Credits
-
-Derived from [VIctory](https://github.com/Marvisak/VIctory) by Marvisak under **GPL-3.0-or-later** ([LICENSE](LICENSE)). Ready-to-run releases ship on [`main`](https://github.com/crossducking/RAZDA4A-XEN/tree/main).
+GPL-3.0-or-later, see [LICENSE](LICENSE).
