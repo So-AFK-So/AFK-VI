@@ -446,6 +446,55 @@ struct Lower<'a> {
 // shortcut: a genuine loop of more iterations than this is cut short too.
 pub(super) const LOOP_LIMIT: u32 = 1 << 20;
 
+thread_local! {
+    /// The program being translated on this thread (16 hex digits of the container's BLAKE3, as
+    /// run logs name it), for the settings that name programs ([`long_loops`]); empty: unknown.
+    static PROGRAM: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+}
+
+/// Runs `f` (a translation) with `hash` as the program being translated.
+pub fn with_program<T>(hash: &str, f: impl FnOnce() -> T) -> T {
+    PROGRAM.with(|p| hash.clone_into(&mut p.borrow_mut()));
+    let out = f();
+    PROGRAM.with(|p| p.borrow_mut().clear());
+    out
+}
+
+/// The pixel programs whose loops may run 4,096 iterations and not the 128 a pixel loop is cut
+/// at ([`Lower::count_iteration`]): `VICTORY_LONG_LOOPS` (a comma list of 16 hex digits as run
+/// logs name programs; `0`: none), unset the title's three that fill the environment BRDF
+/// table (`PS_IntegrateEnvBRDF`, its `_Beckmann` and `_ThinFilm`). Each runs three loops of
+/// 1,024 samples a pixel over a small table, once; cut at 128 the table was never written and
+/// everything lit indirectly came out at half to two thirds of the console's light.
+/// Carried from VIctory-Neo (its item 16, found by gtport646: the cell's paper went from
+/// 0.66/0.45/0.38 of the console's to 0.94/0.75/0.65, eight launches, no device lost). The
+/// three hashes are the same in this title's runs here (logged as "shader translated
+/// stage=pixel hash=a467d848ace5810d"). Named programs only: the cap is there because loops
+/// that read counts the host has not got yet ran to it in every lane and lost the card.
+const LONG_LOOP_PROGRAMS: [&str; 3] = ["a467d848ace5810d", "8992ac65c3b6b5eb", "f9b6e2728e0628b0"];
+
+fn long_loop_list() -> &'static [String] {
+    static LIST: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    LIST.get_or_init(|| match std::env::var("VICTORY_LONG_LOOPS") {
+        Err(_) => LONG_LOOP_PROGRAMS.iter().map(|h| (*h).to_owned()).collect(),
+        Ok(v) => v
+            .split(',')
+            .map(|h| h.trim().to_ascii_lowercase())
+            .filter(|h| !h.is_empty() && h != "0")
+            .collect(),
+    })
+}
+
+/// Whether the program named `hash` (16 hex digits) gets the longer pixel loops.
+pub fn long_loop_program(hash: &str) -> bool {
+    !hash.is_empty() && long_loop_list().iter().any(|h| hash.starts_with(h.as_str()))
+}
+
+/// Whether the program being translated on this thread gets the longer pixel loops.
+fn long_loops() -> bool {
+    PROGRAM.with(|p| long_loop_program(&p.borrow()))
+}
+
 /// Lane masks read as numbers (`s_bcnt1`, `s_ff1`, `v_mbcnt`, scalar
 /// compares, bit tests) are ballots of the lanes' booleans, taken where the
 /// mask is written: structurisation's `active` masks hold only lanes that
@@ -13528,6 +13577,7 @@ impl<'a> Lower<'a> {
         // loop cut at 64 it ran 90 frames. Raise them again once shaders
         // stop reading data that is not there yet.)
         let limit = match super::loop_limit() {
+            LOOP_LIMIT if self.s.pixel && long_loops() => 1 << 12,
             LOOP_LIMIT if self.s.pixel => 1 << 7,
             LOOP_LIMIT if self.s.mesh.is_some() || self.s.threads.is_none() => 1 << 8,
             LOOP_LIMIT => 1 << 12,

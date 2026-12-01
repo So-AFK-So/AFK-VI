@@ -3,6 +3,8 @@
 use std::path::PathBuf;
 
 fn main() {
+    // `--cfg salah_pgo`: the instrumented build of compilar_pgo.ps1 (main.rs).
+    println!("cargo::rustc-check-cfg=cfg(salah_pgo)");
     println!("cargo::rustc-check-cfg=cfg(agility_runtime)");
     if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() != Ok("msvc") {
         return;

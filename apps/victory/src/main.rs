@@ -193,8 +193,38 @@ fn parse_jobs(value: &str) -> Result<usize, &'static str> {
         .map_err(|_| "expected a worker count of 1 or more")
 }
 
+/// With `--cfg salah_pgo` (the instrumented build of `compilar_pgo.ps1`):
+/// the profile counters are written out every minute. The run ends by
+/// ending the process outright (`TerminateProcess` once the title's images
+/// detach, or the watchdog's), so the profiler's own write at exit never
+/// happens and no notes were left after a session.
+#[cfg(salah_pgo)]
+fn pgo_writer() {
+    unsafe extern "C" {
+        fn __llvm_profile_write_file() -> i32;
+        fn __llvm_profile_reset_counters();
+    }
+    std::thread::Builder::new()
+        .name("salah-pgo".into())
+        .spawn(|| loop {
+            std::thread::sleep(std::time::Duration::from_secs(60));
+            // SAFETY: the profiler runtime is linked in an instrumented
+            // build; writing the counters out may be done at any time.
+            // `-Cprofile-generate=<dir>` names the file `default_%m`: each
+            // write is merged into what the file holds, so the counters
+            // start again from zero after one, or a minute would count again
+            // at every write.
+            if unsafe { __llvm_profile_write_file() } == 0 {
+                unsafe { __llvm_profile_reset_counters() };
+            }
+        })
+        .ok();
+}
+
 fn main() -> Result<()> {
     victory_core::logging::init("info");
+    #[cfg(salah_pgo)]
+    pgo_writer();
     // The audio recorder `run` starts for `VICTORY_AUDIO_CAPTURE`.
     #[cfg(all(windows, feature = "diagnostics"))]
     if victory_hle::modules::audio::capture::child() {

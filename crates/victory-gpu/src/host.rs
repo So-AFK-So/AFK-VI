@@ -1451,6 +1451,33 @@ pub(crate) static PREPARING: [std::sync::atomic::AtomicU64; 4] = [
 /// (`VICTORY_FRAMEGEN_AHEAD=1`). Off, it waits for the one list (a present
 /// sent ahead crashed some runs after 4 minutes); that wait was 11-49 ms a
 /// frame on an RX 9070.
+/// With the relay: how long a present sent ahead (with frame generation,
+/// [`framegen_ahead`]; without it, always) holds the title back (`VICTORY_PRESENT_LAG`; 0, off, by default).
+///
+/// - `1`: until everything queued before the previous present has landed. The
+///   card runs this frame while the title prepares the next; tried on an RX
+///   9070 XT: as fast as no wait at all, but meshes still drawn from stale
+///   positions for a frame now and then.
+/// - `2`: until everything queued before this present has landed: the title's
+///   own work for the frame, as a synchronous present waits for, but not the
+///   present's list (the copy to the back buffer, the panel, frame generation),
+///   which writes no title memory.
+///
+/// Settling everything at each present instead (`FRAMEGEN_AHEAD=0`) waited
+/// 13-16 ms a frame for the card on an RX 9070 XT.
+fn present_lag() -> u8 {
+    static MODE: OnceLock<u8> = OnceLock::new();
+    *MODE.get_or_init(|| match std::env::var("VICTORY_PRESENT_LAG").as_deref() {
+        Ok("1") => 1,
+        Ok("2") => 2,
+        _ => 0,
+    })
+}
+
+/// [`LINE`]'s `seq` right after the last frame generation present sent ahead
+/// ([`present_lag`] 1); 0 before the first.
+static PRESENT_SEQ: AtomicU64 = AtomicU64::new(0);
+
 fn framegen_ahead() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("VICTORY_FRAMEGEN_AHEAD").is_some_and(|v| v == "1"))
@@ -11828,6 +11855,18 @@ impl Host {
             };
             let gpu_slot = crate::phase2_prof::gpu_stamp_present(&self.device, &self.queue, list);
             copy.close();
+            // Also without frame generation: a present sent ahead lets the title run
+            // on as well (`VICTORY_PRESENT_LAG` is off unless asked for).
+            let lag = if slot.is_some() && relay() { present_lag() } else { 0 };
+            // [`present_lag`] 2: what was queued before this present.
+            // What the title gave its queues goes to the card first, as for a
+            // synchronous present ([`Host::execute`]).
+            let queued_before = if lag == 2 {
+                crate::queue::before_sync();
+                line().seq
+            } else {
+                0
+            };
             let flown = match slot {
                 Some(i) => {
                     let flown = self.execute_own(copy);
@@ -11840,6 +11879,21 @@ impl Host {
                 }
             };
             crate::phase2_prof::gpu_stamp_committed(gpu_slot, flown, FINISHED.load(Ordering::Acquire));
+            match lag {
+                1 => {
+                    // Wait for the frame before this one to have landed.
+                    let now = line().seq;
+                    let before = PRESENT_SEQ.swap(now, Ordering::Relaxed);
+                    if before > 0 {
+                        relay_wait(WHY_SYNC, |l| l.landed_seq >= before || (l.line.is_empty() && !l.settling));
+                    }
+                }
+                2 => {
+                    // Wait for this frame's own work, not for the present's list.
+                    relay_wait(WHY_SYNC, |l| l.landed_seq >= queued_before || (l.line.is_empty() && !l.settling));
+                }
+                _ => {}
+            }
             #[cfg(feature = "diagnostics")]
             if let Some(taken) = watched {
                 crate::popwatch::sent(taken, flown, frame);

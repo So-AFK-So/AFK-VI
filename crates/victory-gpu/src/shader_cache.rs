@@ -166,6 +166,10 @@ pub fn precompile(container: &[u8]) -> Result<bool, String> {
     let _ = crate::host::host();
     let misses = MISSES.load(Ordering::Relaxed);
     let translate = |c: &[u8]| victory_shader::emit::translate(c).map_err(|e| e.to_string());
+    if let Some(hash) = long_loop_program(container) {
+        victory_shader::emit::with_program(&hash, || translate(container))?;
+        return Ok(false);
+    }
     match CACHE.get() {
         Some(cache) => cached(cache, &build(), container, translate, true)?,
         None => translate(container)?,
@@ -178,10 +182,23 @@ pub fn precompile(container: &[u8]) -> Result<bool, String> {
 /// there is one.
 pub(crate) fn host_shader(container: &[u8]) -> Result<HostShader, String> {
     let translate = |c: &[u8]| victory_shader::emit::translate(c).map_err(|e| e.to_string());
+    if let Some(hash) = long_loop_program(container) {
+        return victory_shader::emit::with_program(&hash, || translate(container));
+    }
     match CACHE.get() {
         Some(cache) => cached(cache, &build(), container, translate, refresh_in_runs()),
         None => translate(container),
     }
+}
+
+/// The name of `container` (16 hex digits of its BLAKE3, as run logs give it) when it is one
+/// of the programs whose pixel loops run longer (`VICTORY_LONG_LOOPS`, see
+/// `victory_shader::emit::long_loop_program`). Those few are translated each run, outside the
+/// cache: an entry cached before (loops cut at 128) must not be served, and every other entry
+/// keeps its key.
+fn long_loop_program(container: &[u8]) -> Option<String> {
+    let hash = blake3::hash(container).to_hex()[..16].to_owned();
+    victory_shader::emit::long_loop_program(&hash).then_some(hash)
 }
 
 /// The cache entry's converter: the build and the container in, the
