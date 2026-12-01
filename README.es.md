@@ -26,8 +26,10 @@ espera a la gráfica (14–16 ms): se turnan en vez de trabajar a la vez.
 
 - Compilado para Zen 4 y optimizado con PGO (medido arriba).
 - `VICTORY_PRESENT_LAG=2`: espera menos al mostrar cada fotograma, sin romper la geometría.
-- `VICTORY_PACE=1`: limitador que se adapta a lo que aguanta cada escena (de VIctory-Neo). *Sin probar aquí todavía.*
-- Luz indirecta corregida en interiores (de VIctory-Neo). *Sin probar aquí todavía.*
-- Fallos de memoria del juego más baratos (de VIctory-Neo). *Sin probar aquí todavía.*
+- `VICTORY_PACE=1`: limitador que se adapta a cada escena (de VIctory-Neo). **Probado y descartado en este PC**: costaba unos 2 fps y no estabilizaba.
+- Luz indirecta corregida en interiores (de VIctory-Neo). Activada; más de 30 min jugados sin fallos.
+- Consulta de memoria más rápida (de VIctory-Neo). **Sin mejora medida en este PC**; desactivada en los presets.
+
+Preset recomendado: `presets/afk/AFK_4_Recomendado.bat`.
 
 Detalles, problemas conocidos e instrucciones: [README.md](README.md).

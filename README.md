@@ -46,9 +46,24 @@ authors'.
 |---|---|---|---|
 | Zen 4 build, fat LTO, PGO (counters written every 60 s so a killed process still leaves a profile) | `compilar_pgo.ps1`, `--cfg salah_pgo` | this build | measured above |
 | Present lag: the present waits only for what was queued before it (mode 2) | `VICTORY_PRESENT_LAG=2` | this build | played: no broken geometry; small gain. Mode 1 broke geometry and is not used |
-| Adaptive pace: holds a whole frame rate the scene keeps and tells the title that rate | `VICTORY_PACE=1` (needs `VICTORY_FRAME_INTERVAL_MS=16.667`) | VIctory-Neo (`play --smooth`) | *untested here*; Neo measured frame-to-frame spread about halved for 2–3 fps |
-| Indirect light: the three `PS_IntegrateEnvBRDF` programs may loop 4,096 times instead of 128, so the environment BRDF table gets written | `VICTORY_LONG_LOOPS` (on; `0` turns it off) | VIctory-Neo, found by gtport646 | *untested here*; the same three shader hashes appear in this title's logs |
-| Write faults ask about one page, not a whole region of memory | `VICTORY_PAGE_ASK` (on; `0` turns it off) | VIctory-Neo | *untested here*; Neo measured 17 → 3 ms a frame of the title's threads |
+| Adaptive pace: holds a whole frame rate the scene keeps and tells the title that rate | `VICTORY_PACE=1` (needs `VICTORY_FRAME_INTERVAL_MS=16.667`) | VIctory-Neo (`play --smooth`) | **tried and dropped here**: 18 min of play, it changed rate 151 times (13–28 fps) chasing this PC's uneven frames, cost about 2 fps and half the frames still took over 55 ms. Off in the presets |
+| Indirect light: the three `PS_IntegrateEnvBRDF` programs may loop 4,096 times instead of 128, so the environment BRDF table gets written | `VICTORY_LONG_LOOPS` (on; `0` turns it off) | VIctory-Neo, found by gtport646 | on; played 30+ min, no device lost, no frame cost seen. Picture check still to do |
+| Write faults ask about one page, not a whole region of memory | `VICTORY_PAGE_ASK` (on; `0` turns it off) | VIctory-Neo | **no gain measured here**: the write watch's own time was the same with it on (0.99 ms a frame) and off (0.85 ms). Off in the presets |
+
+## Test log
+
+**2026-12-01**, same PC, same day, back to back (rendered fps by draws per frame):
+
+| Draws per frame | Old exe (AFK_2) | New exe, light fix only (AFK_4) |
+|---|---:|---:|
+| 1,000–4,000 | 25.8 | 24.8 |
+| 4,000–6,000 | 14.1 | 20.3 |
+| 6,000–8,000 | 13.1 | 16.9 |
+| 8,000+ | (15 s only) | 15.6 |
+
+Both ran slower than the day before (table above): RAM was at 27–29 of 31 GB in use. A
+measurement after a clean restart is next. Comparisons here are only made between runs
+of the same day.
 
 ## Known issues
 
@@ -71,8 +86,8 @@ authors'.
 
    It builds `RAZDA4A_XEN_estable.exe` into that folder (`compilar_pgo.ps1 -Paso 1|2`
    makes the PGO build).
-3. Copy `presets\afk\AFK_3_Estable.bat` into the same folder and run it. Its log goes to
-   `logs\estable.log`.
+3. Copy `presets\afk\AFK_4_Recomendado.bat` into the same folder and run it. Its log goes to
+   `logs\afk.log`. (`AFK_3_Estable.bat` is the adaptive-pace test, kept for comparison.)
 
 ## Credits
 
