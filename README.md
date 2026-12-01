@@ -61,9 +61,23 @@ authors'.
 | 6,000–8,000 | 13.1 | 16.9 |
 | 8,000+ | (15 s only) | 15.6 |
 
-Both ran slower than the day before (table above): RAM was at 27–29 of 31 GB in use. A
-measurement after a clean restart is next. Comparisons here are only made between runs
-of the same day.
+Both ran slower than the day before (table above): RAM was at 27–29 of 31 GB in use.
+
+**2026-12-01, after a clean restart**, AFK_4 (new exe, light fix only), 20 minutes of
+street, city driving, quiet area and an interior; no crash, no broken geometry:
+
+| Draws per frame | Rendered fps |
+|---|---:|
+| 1,000–4,000 | 22.8 |
+| 4,000–6,000 | 19.5 |
+| 6,000–8,000 | 16.1 |
+| 8,000+ | 16.6 |
+| **All action** | **20.0** |
+
+Frame preparation took 24.1 ms a frame, the same as the old exe's best run (24.3). Of
+the frames, 20 % took over 55 ms and 8 % over 70 ms. The light fix shows no frame cost;
+neither does it make the build faster. Comparisons are only made between runs of the
+same day.
 
 ## Known issues
 
