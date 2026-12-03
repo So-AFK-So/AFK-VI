@@ -39,4 +39,23 @@ memoria (PR #3 de FeelsGoodMan2) y la luz corregida: 28,3 / 24,3 / 22,4 / 19,5 f
 la carga de la escena, frente a 22,8 / 19,5 / 16,1 / 16,6 con AFK-VI. Scripts e instrucciones en
 [revictory/](revictory/README.md).
 
+## Actualización 3-12-2026: ReVIctory v0.2.0+ — 28 fps de media, 30 la mayor parte del tiempo
+
+El autor de ReVIctory publicó la v0.2.0 el 2-12-2026 con una "recompilación quirúrgica" de 29
+funciones del juego, recortes de RAM y VRAM y el preajuste `nort`. En este PC el tiempo de
+procesador por fotograma bajó a la mitad (unos 20 ms → 9–10 ms). Fps reales según la carga
+de la escena (ligera / media / cargada / muy cargada), tope de 30, FSR 4 calidad + generación
+de fotogramas FSR 4, perfil Series X:
+
+| Versión | Ligera | Media | Cargada | Muy cargada |
+|---|---:|---:|---:|---:|
+| v1 (2-12, con PR #9) | 29,1 | 27,4 | 24,0 | 20,4 |
+| **v2 "PC High"** | 30,0 | 29,9 | 28,7 | 25,8 |
+| **v2 máxima calidad** (la que uso) | 30,0 | 29,3 | 27,4 | 24,2 |
+
+Tres partidas de 43, 83 y 37 minutos con la v2 en máxima calidad, mismas cifras y ningún cierre.
+La PR #9 (prioridad de hilos) se queda (+1–2 fps); la PR #10 no aportó nada y se descartó. Queda
+pendiente la niebla y los puntos blancos en interiores con mucha luz exterior (reportado al autor).
+Scripts, parches y detalles: [revictory/](revictory/README.md).
+
 Detalles, problemas conocidos e instrucciones: [README.md](README.md).

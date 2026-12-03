@@ -11,7 +11,7 @@ The goal is a frame rate that stays even, not a high peak.
 
 [Leer en español](README.es.md)
 
-## Status (2026-12-01)
+## Status (2026-12-01, superseded by the 2026-12-03 update below)
 
 Measured on the PC above, Series S profile, FSR 3.1 frame generation (HUD kept out),
 release build compiled for Zen 4 (`target-cpu=znver4`, fat LTO) with profile-guided
@@ -70,6 +70,42 @@ release build has no counters to measure them). FSR *balanced* (2258×1270) inst
 **This is now the recommended setup:** see [revictory/](revictory/README.md). Known there:
 faces sometimes lose their skin for a while; bright dust specks indoors; interiors lit by
 lamps are dark (ReVIctory's F7 raises its fill light).
+
+## Update 2026-12-03: ReVIctory v0.2.0+ (surgical recomp) — 28 fps average, 30 held most of the time
+
+Same PC, same kind of route. ReVIctory's author shipped v0.2.0 on 2026-12-02: a "surgical
+recompilation" of 29 title functions (`VICTORY_RECOMP=2`), RAM/VRAM cuts, and the `nort`
+preset. On this PC that halved the CPU time per frame (about 20 ms → 9–10 ms of preparing,
+and the GPU→CPU readback from 7–13 ms to 0.4 ms). Rendered fps by draws per frame, 30 fps
+cap, FSR 4 quality + FSR 4 frame generation, Series X profile:
+
+| Draws per frame | v1 (12-02, + PR #9) | **v2 "PC High"** | **v2 max quality** |
+|---|---:|---:|---:|
+| 1,000–4,000 | 29.1 | 30.0 | 30.0 |
+| 4,000–6,000 | 27.4 | 29.9 | 29.3 |
+| 6,000–8,000 | 24.0 | 28.7 | 27.4 |
+| 8,000+ | 20.4 | 25.8 | 24.2 |
+| Worst 5 % of samples | 18.1 | 22.1 | 19.0–20.2 |
+| Time at the 30 cap | — | 70 % | 53–63 % |
+
+"PC High" is the author's `-PcQuality` preset (shadows one notch down, LOD 0.85); "max
+quality" leaves the title's console levels (`-NoPcQuality`). Max quality costs 1–2 fps in the
+heavy buckets and is the setup kept here. Three max-quality sessions on 12-03 (43, 83 and 37
+minutes) gave the same numbers within 1 fps and no crash.
+
+Also measured on 12-02, on top of v1:
+- [PR #9](https://github.com/ReTerryDavis/ReVIctory/pull/9) (lane priority on uniform-core
+  CPUs, luannzin): +1–2 fps in the 4–8k buckets, worst-5 % from 15–17 to 18 fps. **Kept.**
+- [PR #10](https://github.com/ReTerryDavis/ReVIctory/pull/10) (`VICTORY_ALLOC_WATCHED_KB`,
+  luannzin): no change on this CPU (A/B, 30 vs 68 minutes, all buckets within 1 fps). Dropped.
+- Fat LTO + `target-cpu=znver4` are still on; PGO gave nothing on v1 and was not retried.
+- Keyboard + mouse (`VICTORY_KBM_GTA=1`) costs nothing but mouse look drives a virtual stick,
+  so it is not PC-smooth; the pad stays.
+
+Still open: fog, white specks and glowing eyes in bright or semi-open interiors (hangars,
+rooms with big windows). ReVIctory's indoor stand-ins do not engage there (the view is gated
+as out of doors); lowering `VICTORY_REFLECT_STANDIN_MOST` to 0 live changed nothing. Reported
+upstream with screenshots. Scripts, patches and details: [revictory/](revictory/README.md).
 
 ## Test log
 

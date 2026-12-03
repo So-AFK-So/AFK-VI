@@ -1,0 +1,351 @@
+diff --git a/crates/victory-gpu/src/descriptor/host.rs b/crates/victory-gpu/src/descriptor/host.rs
+index 1b00305..c71f80e 100644
+--- a/crates/victory-gpu/src/descriptor/host.rs
++++ b/crates/victory-gpu/src/descriptor/host.rs
+@@ -3835,6 +3835,11 @@ impl HostHeap {
+             let Some(view) = view_at(key as u32, (key >> 32) as u32) else {
+                 continue;
+             };
++            // (A sampler's record in a heap of views is not made:
++            // [`sampler_in_views`].)
++            if !self.sampler && sampler_in_views(&view, "a slot made again") {
++                continue;
++            }
+             if let Some(kept) = make(&view, self.at(slot)) {
+                 self.put(slot);
+                 self.keep(slot, kept);
+@@ -5044,7 +5049,13 @@ impl HostHeap {
+     /// Makes slot `index` (a dynamic one) from `view`; a null view if the
+     /// host cannot.
+     pub(crate) fn make_at(&self, index: u32, view: &View) {
+-        let kept = make_twinned(view, self.at(index), self.twin(index));
++        // (A sampler's record in a heap of views: a null view,
++        // [`sampler_in_views`].)
++        let kept = if !self.sampler && sampler_in_views(view, "a slot made for a draw") {
++            None
++        } else {
++            make_twinned(view, self.at(index), self.twin(index))
++        };
+         let stand = match &kept {
+             Some(_) => None,
+             None if waits_gray(view) => neutral_for(view, self.at(index)),
+@@ -5086,6 +5097,11 @@ impl HostHeap {
+             let twins = self.twins.get(index as usize).is_some();
+             if !views.made.contains_key(&words) {
+                 let view = super::view_at(words[1], words[2])?;
++                // (Not kept so: `make_at` gives its slot a null view,
++                // [`sampler_in_views`].)
++                if sampler_in_views(&view, "a list's views") {
++                    return None;
++                }
+                 let mut at = 2 * views.made.len() as u32;
+                 // (A constant buffer's bytes are copied for each draw.)
+                 if matches!(view, View::Constant(..)) {
+@@ -6226,7 +6242,9 @@ impl HostHeap {
+             // (What the slot keeps, kept as soon as it is made: lent by this
+             // thread's cache of made views where it can be, `keep_lent`.)
+             let dst_twin = (index < self.twins.len() as u32).then(|| self.cpu(self.raw + index));
+-            let made_in = if later {
++            // (A sampler's record in a heap of views is not made, and the
++            // slot gets a null view below: [`sampler_in_views`].)
++            let made_in = if later || (!self.sampler && sampler_in_views(&view, "a title slot mirrored")) {
+                 MadeIn::None
+             } else {
+                 made_view_keep(key, &view, self.sampler, self.cpu(index), dst_twin, |kept| match kept {
+@@ -7372,6 +7390,46 @@ fn make(view: &View, at: D3D12_CPU_DESCRIPTOR_HANDLE) -> Option<Kept> {
+     make_twinned(view, at, None)
+ }
+ 
++/// Whether `view` is a sampler's, asked where a slot of a heap of views is
++/// about to be made from it (`place`: on which path), and said in the log
++/// (the first 16 times, then at each doubling).
++///
++/// Why it is asked: the title's heap of views lies in its frame allocator's
++/// memory, and a slot of it can hold the record of a sampler (left there
++/// from an earlier use of the memory, or put there by the title: which is
++/// not known). Nothing else tells a record's kind from its heap's, and
++/// [`make_twinned`] calls `CreateSampler` at whatever slot it is given.
++///
++/// What that does in a heap of views: D3D12 allows `CreateSampler` only at
++/// a slot of a sampler heap. On the AMD driver (RX 9070 XT; as read from a
++/// crash dump, not from the driver's source) a CPU handle of a heap the
++/// card does not see points at a 32-byte entry that begins with the address
++/// of the descriptor's bytes, and `CreateSampler` writes its 16 bytes of
++/// sampler state over that entry. The `CopyDescriptorsSimple` that then
++/// takes the slot to the heap the card sees reads the state as an address
++/// and faults inside the driver (amdxc64.dll+0x361d946, a read of
++/// 0xffffffffffffffff, on a `victory-views` thread; the bad entry held
++/// `0180000008000800 8000000028f00000` between sound neighbours, and its
++/// first qword was the pointer the driver followed). That was 17 of the 48
++/// crashes in one machine's log.
++///
++/// What is done: such a slot is not made and gets a null view, as one the
++/// host cannot make. A sampler is never read through a slot of a heap of
++/// views, so nothing drawn changes. With the check at the four places that
++/// make a view slot from a record, that log's next eleven hours hold other
++/// crashes and none of this kind.
++fn sampler_in_views(view: &View, place: &'static str) -> bool {
++    if !matches!(view, View::Sampler(_) | View::ConsoleSampler(_)) {
++        return false;
++    }
++    static SEEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
++    let seen = SEEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
++    if seen <= 16 || seen.is_power_of_two() {
++        tracing::warn!(seen, place, "a sampler's record in a heap of views: a null view there instead");
++    }
++    true
++}
++
+ /// [`make_twinned`], lending the host resource to `keep` without cloning for
+ /// direct constant buffer views (`View::Constant`) so translating threads skip
+ /// cross-core COM `AddRef`/`Release` on the shared constant-ring buffer when
+diff --git a/crates/victory-gpu/src/shader_cache.rs b/crates/victory-gpu/src/shader_cache.rs
+index 0bab6b7..79dc057 100644
+--- a/crates/victory-gpu/src/shader_cache.rs
++++ b/crates/victory-gpu/src/shader_cache.rs
+@@ -562,6 +562,83 @@ pub fn precompile(container: &[u8]) -> Result<bool, String> {
+     Ok(MISSES.load(Ordering::Relaxed) == misses)
+ }
+ 
++/// The title's batch culling programs, by the first 16 hex digits of their
++/// containers' BLAKE3: `CS_Prop_BatchCull`, `CS_Tree_BatchCull`,
++/// `CS_Tree_BatchCull_ImposterOnly` and `CS_Prop_BatchNoCull` (the four
++/// `flashrec` and `host/card_steps.rs` name too). They are translated with
++/// a floor under their stores ([`cull_floor_mb`]), which keeps the title
++/// from crashing in its own code.
++///
++/// What they do: each dispatch is given one raw unordered-access view of
++/// the title's whole 174 MB heap ([`CULL_VIEW`]) and writes all it makes
++/// through it, at byte addresses it works out from job records it reads
++/// through other views: an interlocked add of 1 at `X + 4 + 20 * i` for an
++/// instance that passes (`X` is dword 9 of the job's record), a second add
++/// at a stride of 16 bytes, and plain stores of the instance slots. The
++/// view bounds nothing: wherever the address comes out, the card writes.
++///
++/// What goes wrong: every few minutes of play (RX 9070 XT) a burst of these
++/// adds lands at the heap's first bytes instead: the same amount added to
++/// every 20-byte slot over tens of KiB (0xec7 in one burst, 0x140 in
++/// another), every burst seen within 262 KiB of the heap's start. The
++/// records are not at fault. A run that looked at each dispatch's records
++/// at submission (759,282 dispatches, 78 million records) found none with a
++/// small `X` (those sampled lay 90 to 115 MB into the heap), none unlike
++/// the CPU side of the host copies the dispatch reads, and the bursts came
++/// all the same. So the address goes wrong after that, between those copies
++/// and the program on the card. Where is not known, and nothing here puts
++/// it right.
++///
++/// Why the title crashes: the start of the heap is not the culling passes'
++/// to write. The title keeps there what it builds for the frame, among it
++/// its descriptor tables (the 32-byte records `descriptor` leaves in the
++/// title's slots, `VIEW_TAG` first) and the nodes of its frame allocator's
++/// lists. A count added to a node's pointer moves it by that many bytes;
++/// the title follows it some frames later and faults in its own code
++/// (access violations at +0x4e9b54a among others, at a pointer plus a small
++/// number). With the heap in place on the card (renderer port 1,
++/// `VICTORY_PORT_CONSTANTS=1`, the default on AMD cards) the card writes
++/// title memory itself, and nothing on the CPU side sees the adds go by: a
++/// check of what is landed has nothing to act on.
++const CULLS: [&str; 4] = ["17af15c4015cb4b6", "55679a0547649d0b", "89d08e561897d4e5", "fdd56d97a806bcca"];
++
++/// The byte of the title's bindless table at which the descriptor of that
++/// view sits (a raw unordered-access view of the whole heap; heap index
++/// `(table + 5920) >> 5`). It is the only view the culling programs load
++/// from that byte.
++const CULL_VIEW: u32 = 5920;
++
++/// `VICTORY_CULL_FLOOR_MB` (16; `0`: off): in the culling programs
++/// ([`CULLS`]), a thread whose byte of the whole-heap view lies below this
++/// many MiB skips its store or atomic through it.
++///
++/// The check is part of the translated program
++/// (`victory_shader::emit::with_store_floor`), so it holds wherever the
++/// write would have gone: title memory in place (port 1) as much as a host
++/// copy that is landed. A stray add is dropped. What it should have counted
++/// is missing where it belonged either way, so the picture is as it was;
++/// the title's records and list nodes are spared.
++///
++/// The floor is a line drawn between what was seen, not a bound the title
++/// gives: strays within 262 KiB of the start, the records' own places 90 MB
++/// in and more. A stray above the floor is not caught, and the other
++/// programs that write through the same view (`9209777e8face9dd` and
++/// `1c4b3c0547e3e6fa` among them) are left alone. Culling output the title
++/// should ever place below the floor would be dropped with the strays
++/// (plants and props gone for good there, not for a frame): lower the floor
++/// then.
++///
++/// Played on an RX 9070 XT with port 1 on and translator version 8: 230
++/// stores got the check (10, 70, 70 and 80 in the four programs), and the
++/// longest session played until then had no such crash.
++fn cull_floor_mb() -> u32 {
++    static MB: OnceLock<u32> = OnceLock::new();
++    *MB.get_or_init(|| match std::env::var("VICTORY_CULL_FLOOR_MB") {
++        Ok(v) => v.trim().parse().unwrap_or(16).min(2047),
++        Err(_) => 16,
++    })
++}
++
+ /// The translation of a console shader container, from the cache when
+ /// there is one.
+ pub(crate) fn host_shader(container: &[u8]) -> Result<HostShader, String> {
+@@ -569,6 +646,35 @@ pub(crate) fn host_shader(container: &[u8]) -> Result<HostShader, String> {
+     if let Some(hash) = long_loop_program(container) {
+         return victory_shader::emit::with_program(&hash, || translate(container));
+     }
++    // The title's batch culling programs get a floor under their stores
++    // through the whole-heap view ([`CULLS`], [`cull_floor_mb`]): their
++    // stray adds at the heap's first bytes crash the title. Translated anew
++    // each run and not cached, as the diagnostic below is: an entry made
++    // without the floor, or with another one, is never served for them.
++    let mb = cull_floor_mb();
++    if mb != 0 {
++        let hash = &blake3::hash(container).to_hex()[..16];
++        if CULLS.contains(&hash) {
++            let (shader, stores) =
++                victory_shader::emit::with_store_floor(CULL_VIEW, mb << 20, || translate(container));
++            match (&shader, stores) {
++                (Err(_), _) => {}
++                // (The translation changed and the view is no longer told
++                // by its table byte: the title is not protected.)
++                (Ok(_), 0) => tracing::warn!(
++                    hash,
++                    "VICTORY_CULL_FLOOR_MB: no store of this culling program was found to go through the view at byte 5920 of its table: nothing keeps it from the first bytes of the title's heap"
++                ),
++                (Ok(_), stores) => tracing::info!(
++                    hash,
++                    stores,
++                    mb,
++                    "VICTORY_CULL_FLOOR_MB: this culling program's stores through its view of the title's whole heap are skipped below that many MiB of it"
++                ),
++            }
++            return shader;
++        }
++    }
+     // A diagnostic (`VICTORY_ZERO_MIP_LOADS=<hash>,…`): the programs named
+     // read zeros from every level they load (the title's culling programs:
+     // nothing in front of anything in their depth pyramid). Translated
+diff --git a/crates/victory-shader/src/emit/lower.rs b/crates/victory-shader/src/emit/lower.rs
+index 7278981..1e90cc6 100644
+--- a/crates/victory-shader/src/emit/lower.rs
++++ b/crates/victory-shader/src/emit/lower.rs
+@@ -9710,6 +9710,21 @@ impl<'a> Lower<'a> {
+         Ok(self.s.m.bin(c, Bin::LShr, at, shift))
+     }
+ 
++    /// The byte of its table (or of the heap's listing) the descriptor `src`
++    /// names is loaded from, when the load gives it as a constant: what
++    /// [`Self::heap_index`] adds to the table's address.
++    fn table_byte(&self, src: &Source) -> Option<u32> {
++        let Source::Loaded { load, first } = src else {
++            return None;
++        };
++        let li: &Inst = &self.x.p.blocks[load.0].insts[load.1];
++        let Fields::Smem { offset, soffset, .. } = &li.fields else {
++            return None;
++        };
++        matches!(soffset, Operand::Scalar { code: NULL, .. })
++            .then_some((*offset as u32).wrapping_add(4 * u32::from(*first)))
++    }
++
+     /// The heap index of the descriptor at dword `first` of what the scalar
+     /// load at `load` reads, computed in the current block.
+     fn heap_index(&mut self, load: Site, first: u8, sampler: bool) -> Result<V, Why> {
+@@ -11132,6 +11147,39 @@ impl<'a> Lower<'a> {
+             u |= 0x4000;
+         }
+         let iu = self.s.m.undef(self.s.t.i32);
++        // A floor under the stores through one view
++        // (`super::with_store_floor`, the title's culling programs): the
++        // threads whose byte of the view lies below it skip the store, by
++        // the lane guard, which also keeps an atomic's register as it was.
++        // The byte is the offset alone, or index plus offset where the
++        // view is indexed in bytes; indexed in elements there is no byte
++        // address here, and the store stays as it is.
++        let guard = match super::store_floor() {
++            Some((table_byte, floor))
++                if (store || atomic.is_some()) && !typed && self.table_byte(src) == Some(table_byte) =>
++            {
++                let byte = match index {
++                    None => Some(off),
++                    Some(i) if used.is_some_and(|u| u.stride == 1) => {
++                        Some(self.s.m.bin(c, Bin::Add, i, off))
++                    }
++                    Some(_) => None,
++                };
++                match byte {
++                    Some(byte) => {
++                        super::store_floor_given();
++                        let floor = self.s.m.i32(floor);
++                        let above = self.s.m.cmp(c, pred::IUGE, byte, floor);
++                        Some(match guard {
++                            Some(g) => self.s.m.bin(c, Bin::And, g, above),
++                            None => above,
++                        })
++                    }
++                    None => guard,
++                }
++            }
++            _ => guard,
++        };
+         if let Some((bits, signed)) = narrow {
+             // Below a dword: raw buffers are read and written in dwords on
+             // 4 bytes, so the dword that holds the value is read and
+diff --git a/crates/victory-shader/src/emit/mod.rs b/crates/victory-shader/src/emit/mod.rs
+index 8f8f681..ae4dd2e 100644
+--- a/crates/victory-shader/src/emit/mod.rs
++++ b/crates/victory-shader/src/emit/mod.rs
+@@ -273,6 +273,55 @@ fn zero_mip_loads() -> bool {
+     ZERO_MIP_LOADS.get()
+ }
+ 
++std::thread_local! {
++    /// ([`with_store_floor`]) The byte of its table the view's descriptor is
++    /// loaded from, and the floor.
++    static STORE_FLOOR: std::cell::Cell<Option<(u32, u32)>> = const { std::cell::Cell::new(None) };
++    /// The stores given the check since [`with_store_floor`] began.
++    static STORE_FLOOR_SITES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
++}
++
++/// While `f` translates, the program's raw stores and atomic operations
++/// through one view are bounded from below: the view whose descriptor the
++/// program loads from byte `table_byte` of a table, at bytes of the view
++/// from `floor` on. A thread whose byte lies below the floor skips the
++/// operation as a thread that is switched off does (the check joins the
++/// operation's lane guard; an atomic then gives what its register held).
++/// Loads are as they were, and so is every other view.
++///
++/// It is for a program that writes through a view far wider than what it
++/// means to write, at addresses it computes, where a wrong address does
++/// harm. `victory-gpu` names the title's batch culling programs
++/// (`VICTORY_CULL_FLOOR_MB`, `shader_cache::CULLS`): their view is the
++/// title's whole heap, and adds of theirs that stray to its first bytes
++/// change the title's descriptor records and the pointers of its list
++/// nodes, which the title then crashes on. With the heap in place on the
++/// card nothing but the program itself can keep such a write out.
++///
++/// The view is told by where its descriptor is loaded from, as a program
++/// has no other name for it. Only an operation whose byte address is in
++/// hand gets the check (no index, or an index in bytes); one indexed in
++/// elements is left alone and not counted.
++///
++/// Also gives how many stores got the check (over every try of the
++/// translation, where it is tried more than once), so that the caller can
++/// tell when none did.
++pub fn with_store_floor<T>(table_byte: u32, floor: u32, f: impl FnOnce() -> T) -> (T, u32) {
++    STORE_FLOOR.set(Some((table_byte, floor)));
++    STORE_FLOOR_SITES.set(0);
++    let out = f();
++    STORE_FLOOR.set(None);
++    (out, STORE_FLOOR_SITES.get())
++}
++
++fn store_floor() -> Option<(u32, u32)> {
++    STORE_FLOOR.get()
++}
++
++fn store_floor_given() {
++    STORE_FLOOR_SITES.set(STORE_FLOOR_SITES.get() + 1);
++}
++
+ /// The clean-up passes that run over a translated program before it is
+ /// written (`bitcode::opt`): a set of that module's pass bits. Every pass
+ /// is exact, so the switch is for telling a translator fault from a
