@@ -39,6 +39,22 @@ memoria (PR #3 de FeelsGoodMan2) y la luz corregida: 28,3 / 24,3 / 22,4 / 19,5 f
 la carga de la escena, frente a 22,8 / 19,5 / 16,1 / 16,6 con AFK-VI. Scripts e instrucciones en
 [revictory/](revictory/README.md).
 
+## Actualización 4-12-2026: ReVIctory v0.5.0 — 29,3 fps de media e interiores arreglados
+
+El autor publicó las versiones 0.3.0 a 0.5.0 (interiores rehechos con la máscara de interior del
+propio juego, audio en hilos propios, más optimizaciones) y fusionó las PR #3, #9 y #24. Fps reales
+por carga de escena (ligera / media / cargada / muy cargada), máxima calidad, tope de 30:
+
+| Versión | Ligera | Media | Cargada | Muy cargada | Media |
+|---|---:|---:|---:|---:|---:|
+| v2 (3/4-12) | 29,8 | 29,8 | 28,3 | 24,7 | 28,2 |
+| **v3 = v0.5.0** (la que uso) | 29,8 | 29,7 | 29,6 | 28,3 | **29,3** |
+| v3 + PR #42 | 29,0 | 24,6 | 21,8 | 17,6 | 24,1 |
+
+La niebla, los puntos blancos y los ojos brillantes en interiores han desaparecido. Queda un
+parpadeo ocasional del fondo lejano; la PR #42 lo quita pero cuesta demasiado en este procesador,
+así que va apagada. Detalles en [README.md](README.md) y [revictory/](revictory/README.md).
+
 ## Actualización 3-12-2026: ReVIctory v0.2.0+ — 28 fps de media, 30 la mayor parte del tiempo
 
 El autor de ReVIctory publicó la v0.2.0 el 2-12-2026 con una "recompilación quirúrgica" de 29

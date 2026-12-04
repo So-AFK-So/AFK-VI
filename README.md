@@ -71,6 +71,37 @@ release build has no counters to measure them). FSR *balanced* (2258×1270) inst
 faces sometimes lose their skin for a while; bright dust specks indoors; interiors lit by
 lamps are dark (ReVIctory's F7 raises its fill light).
 
+## Update 2026-12-04: ReVIctory v0.5.0 — 29.3 fps average, interiors fixed
+
+ReVIctory v0.3.0–v0.5.0 landed overnight (about 60 commits): the no-RT stand-in was rebuilt
+around the title's own per-pixel interior stencil bit, audio decoding and reverb moved to their
+own threads, plus barrier / card-pool / EcoQoS work. PRs #3, #9 and #24 were merged upstream,
+so the only patch still carried here is the light one. Same PC, max quality, FSR 4 quality +
+frame generation, 30 fps cap, borderless 4K:
+
+| Draws per frame | v2 (12-03/04) | **v3 = v0.5.0 (`249f2aa`)** | v3 + PR #42 |
+|---|---:|---:|---:|
+| 1,000–4,000 | 29.8 | 29.8 | 29.0 |
+| 4,000–6,000 | 29.8 | 29.7 | 24.6 |
+| 6,000–8,000 | 28.3 | 29.6 | 21.8 |
+| 8,000+ | 24.7 | **28.3** | 17.6 |
+| Worst 5 % | 20.3 | 22.9 | 15.3 |
+| Time at the 30 cap | 58 % | 75 % | 27 % |
+| Average | 28.2 | **29.3** | 24.1 |
+
+- **Interiors**: the fog, white specks and glowing eyes in bright or semi-open interiors
+  (reported from this PC on 12-02) are gone with the author's default values; the v2 overrides
+  (`VICTORY_AMBIENT*`, `VICTORY_REFLECT_STANDIN_MOST`) are no longer set.
+- **Distant scenery blinks now and then** on v0.5.0 with thin lists.
+  [PR #42](https://github.com/ReTerryDavis/ReVIctory/pull/42) (`VICTORY_THIN_ORDER`,
+  staticman256) removes the blinking here too, but on this 8-core CPU the "thin" part of the
+  frame goes from 5.6 ms to 35.4 ms at 8,000+ draws (2.2 → 28.6 ms at 6–8k), hence the last
+  column. Kept off (`VICTORY_THIN_ORDER=0`); launcher 26 turns it on.
+- FSR balanced instead of quality on v2: no change in any bucket (35 min), so the GPU is not
+  the limit; quality stays.
+- Borderless full screen (`-Borderless`) costs nothing.
+- `VICTORY_OCCLUSION_FAR=0` + `VICTORY_SNAPSHOT_UAV_TABLES=0` (launcher 25): nearby trees fine either way, no clear fps difference in a short test.
+
 ## Update 2026-12-03: ReVIctory v0.2.0+ (surgical recomp) — 28 fps average, 30 held most of the time
 
 Same PC, same kind of route. ReVIctory's author shipped v0.2.0 on 2026-12-02: a "surgical

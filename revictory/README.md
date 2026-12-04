@@ -5,9 +5,9 @@ next to a RAZDA4A install, without touching it, and build it for this PC. All cr
 ReVIctory goes to its author; the patches here are small and three of them are other
 people's pull requests, carried until they are merged.
 
-**Current: v2** = ReVIctory v0.2.0 + commit `631b2ed` (2026-12-03) + the patches below, built
-with `-C target-cpu=znver4` and fat LTO. Measured results are in the
-[main README](../README.md#update-2026-12-03-revictory-v020-surgical-recomp--28-fps-average-30-held-most-of-the-time).
+**Current: v3** = ReVIctory v0.5.0 (commit `249f2aa`, 2026-12-04) + the light patch, built with
+`-C target-cpu=znver4` and fat LTO. PRs #3, #9 and #24, carried here for v2, are merged upstream.
+Measured results are in the [main README](../README.md).
 
 ## Layout the scripts expect
 
@@ -20,52 +20,40 @@ with `-C target-cpu=znver4` and fat LTO. Measured results are in the
   *.patch
 ```
 
-## Steps (v2)
+## Steps (v3)
 
 1. `ReVIctory_1_Instalar.bat`, once: clones ReVIctory, writes `victory.toml` (cache and data
    under `ReVIctory-datos`), copies the saves.
-2. `ReVIctory_16_Actualizar_v2.bat`: fetches, resets the clone to the pinned commit, applies
-   the four patches, builds **release** for Zen 4 (15–30 min). Keeps the previous
-   `victory.exe` in `target\release-v1\`.
-3. `ReVIctory_17_Preparar_Shaders.bat`, once after the first v2 build: translates all shaders
-   and warms the used pipelines (`play.ps1 -Shaders`, then `-Warm`). v0.2.0 changed the
-   translator (`VICTORY_PORT_CBV=1`), so without this the first session stutters while up to
-   ~900 pipelines compile in the background. Later rebuilds that do not touch the translator
-   (such as `631b2ed`) do not need it again.
-4. Play: `ReVIctory_11_Jugar_Final.bat` (max quality, pad) — or `18` (author's "PC High"
-   preset: shadows one notch lower, LOD 0.85, 1–2 fps more in heavy scenes), `19` (same as 11),
-   `20` (max quality + keyboard and mouse, `VICTORY_KBM_GTA=1`; unplug the pad).
-   Logs: `ReVIctory-datos\logs\final-v2*.log`.
+2. `ReVIctory_23_Actualizar_v3.bat`: fetches, resets the clone to the pinned commit, applies
+   `afk-luz-interiores-v3.patch`, builds **release** for Zen 4. Keeps the v2 `victory.exe` in
+   `target\release-v2\` and a copy of the saves in `ReVIctory-datos\data-copia-v2`.
+3. `ReVIctory_17_Preparar_Shaders.bat`, once per translator change (v0.2.0 and v0.5.0 both
+   changed it): `play.ps1 -Shaders`, then `-Warm`.
+4. Play: `ReVIctory_11_Jugar_Final.bat` — max quality (`-NoPcQuality`), borderless 4K, FSR 4
+   quality + frame generation, 30 fps cap, the author's default lighting values, and
+   `VICTORY_THIN_ORDER=0` (only matters if PR #42 is applied). Logs:
+   `ReVIctory-datos\logs\final-v3*.log`.
 
-The launcher (`ReVIctory_final.ps1` → `ReVIctory_jugar.ps1` → ReVIctory's own `scripts\play.ps1`)
-runs the Series X profile, FSR 4 quality + FSR 4 frame generation, 30 fps cap, skip intro, and
-sets these indoor values (all live in F1 → Lighting):
+Other launchers, all through `ReVIctory_final.ps1`: `18` "PC High" preset, `20` keyboard and
+mouse, `21` FSR balanced, `22` no frame generation, `24` the v2 indoor overrides, `25`
+`VICTORY_OCCLUSION_FAR=0` + `VICTORY_SNAPSHOT_UAV_TABLES=0`, `26` PR #42's order on (no distant
+blinking, about 24 fps average here).
 
-| Setting | Default | Here | Why |
-|---|---|---|---|
-| `VICTORY_AMBIENT` | 0.8 | 1.0 | interiors less dark |
-| `VICTORY_AMBIENT_AIR` | 0 | 0.5 | less white/brown fog veil |
-| `VICTORY_AMBIENT_ALPHA` | 2 | 0.5 | dimmer glowing dust |
-| `VICTORY_REFLECT_STANDIN_MOST` | 2 | 0.75 | fewer white speckles on floors |
+## The patches
 
-## The patches (applied in this order)
+- `afk-luz-interiores-v3.patch` (applied): the three `PS_IntegrateEnvBRDF` programs may loop
+  4,096 times instead of 128 so the environment BRDF table is written (`VICTORY_LONG_LOOPS`;
+  from VIctory-Neo, found by gtport646). Rebased on v0.5.0; `-v2` is for v0.2.0, the unnumbered
+  one for `925ac0a`.
+- `revictory-pr42-parpadeo.patch` (not applied): [PR #42](https://github.com/ReTerryDavis/ReVIctory/pull/42)
+  (staticman256). Removes the distant blinking but raises the frame's "thin" time from 5.6 to
+  35.4 ms at 8,000+ draws on a 7800X3D. To try it, add it to the list in
+  `ReVIctory_actualizar_v3.ps1` and play with launcher 26.
+- `revictory-memoria-pr3.patch`, `revictory-pr9-prioridad.patch`, `revictory-pr24-cierres.patch`:
+  only for the v2 flow (`ReVIctory_16_Actualizar_v2.bat`); upstream since v0.3.0.
 
-- `afk-luz-interiores-v2.patch`: the three `PS_IntegrateEnvBRDF` programs may loop 4,096 times
-  instead of 128 so the environment BRDF table is written (`VICTORY_LONG_LOOPS`; from
-  VIctory-Neo, found by gtport646). Rebased on v0.2.0 (`afk-luz-interiores.patch` is the
-  pre-v0.2.0 version).
-- `revictory-memoria-pr3.patch`: [PR #3](https://github.com/ReTerryDavis/ReVIctory/pull/3)
-  (FeelsGoodMan2): title memory in 64 MB sections, against long hitches on 32 GB PCs.
-- `revictory-pr9-prioridad.patch`: [PR #9](https://github.com/ReTerryDavis/ReVIctory/pull/9)
-  (luannzin): the lane-priority fix also applies on CPUs whose cores are all alike, such as
-  the 7800X3D. Measured here: +1–2 fps in the 4–8k-draw buckets.
-- `revictory-pr24-cierres.patch`: [PR #24](https://github.com/ReTerryDavis/ReVIctory/pull/24)
-  (staticman256): two crash fixes found in an RX 9070 XT crash dump (a floor under the batch
-  culling programs' stores, and descriptor views kept alive). Includes the merge with the
-  light patch in `shader_cache.rs`.
-
-Tried and dropped: [PR #10](https://github.com/ReTerryDavis/ReVIctory/pull/10)
-(`VICTORY_ALLOC_WATCHED_KB`): no change on this CPU in a 30 vs 68 minute A/B.
+Tried and dropped on v1: [PR #10](https://github.com/ReTerryDavis/ReVIctory/pull/10) (no change
+on this CPU; also upstream now, off by default).
 
 ## Other files
 
@@ -75,14 +63,14 @@ Tried and dropped: [PR #10](https://github.com/ReTerryDavis/ReVIctory/pull/10)
   results) into `ReVIctory-datos\diagnostico.txt`. Written when this PC rebooted four times
   with bugcheck `0x154 UNEXPECTED_STORE_EXCEPTION` (three with RAM EXPO on, one at stock with
   RAM at 30.5 of 31 GB); RAM test pending.
-- `reporte/`: the upstream report on fog, white specks and glowing eyes in bright or semi-open
-  interiors, where ReVIctory's indoor stand-ins do not engage. Lowering the reflection limit to
-  0 live changed nothing there.
-- `ReVIctory_2..6`, `ReVIctory_luz.ps1`, `ReVIctory_optimizado.ps1`: the v1 flow (commit
-  `925ac0a`), kept for reference.
+- `reporte/`: the 12-02 report on fog, white specks and glowing eyes in bright or semi-open
+  interiors on v0.1/v0.2. Fixed by v0.5.0's stencil interior mask.
+- `ReVIctory_2..6`, `ReVIctory_luz.ps1`, `ReVIctory_optimizado.ps1` (v1, `925ac0a`) and
+  `ReVIctory_16_Actualizar_v2.bat` (v2, `631b2ed`): kept for reference.
 
 ## Hardware notes from this PC
 
 - RAM EXPO at 6000 and 5600 MT/s rebooted the PC within minutes of play; stock 5200 is stable.
 - ReVIctory's author now lists 64 GB RAM as recommended; with 32 GB this title sits at the limit.
-- Lower render resolution or faster RAM gave no fps on v1 (CPU-bound); v2 moved the limit.
+- Lower render resolution gave no fps on v1 or v2: the limit is the CPU side (title logic
+  plus translation), not the GPU.

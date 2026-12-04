@@ -1,0 +1,332 @@
+diff --git a/crates/victory-gpu/src/list/thin.rs b/crates/victory-gpu/src/list/thin.rs
+index 41bfcb4..c1d40b0 100644
+--- a/crates/victory-gpu/src/list/thin.rs
++++ b/crates/victory-gpu/src/list/thin.rs
+@@ -66,6 +66,12 @@ pub(super) struct Front {
+     words: Vec<u64>,
+     closed: bool,
+     submitted: bool,
++    /// [`Order`]'s stamp of when the recording began (0: no order).
++    began: u64,
++    /// No piece of the recording was handed over yet.
++    first: bool,
++    /// The words not handed over yet hold the call that closes the list.
++    closing: bool,
+ }
+ 
+ impl Drop for Front {
+@@ -92,6 +98,9 @@ impl Front {
+         self.recording = Some(Arc::new(Recording::new(kind)));
+         self.closed = false;
+         self.submitted = false;
++        self.began = if order_on() { held(&ORDER).stamp() } else { 0 };
++        self.first = true;
++        self.closing = false;
+         self.put(RESET, &[pipeline as u64]);
+     }
+ 
+@@ -138,9 +147,19 @@ impl Front {
+         let fresh = held(&WORDS).pop().unwrap_or_else(|| Vec::with_capacity(CHUNK + 256));
+         let words = std::mem::replace(&mut self.words, fresh);
+         CHUNKS.fetch_add(1, Relaxed);
++        // For the order (`order_on`): the first piece asks whether what was
++        // closed before the recording began is translated; the closing one
++        // tells when the recording is.
++        let (first, closing) = (std::mem::take(&mut self.first), std::mem::take(&mut self.closing));
++        let marks = if self.began == 0 {
++            (0, 0)
++        } else {
++            (if first { self.began } else { 0 }, if closing { held(&ORDER).closed() } else { 0 })
++        };
+         let schedule = {
+             let mut inner = held(&recording.inner);
+             inner.chunks.push_back(words);
++            inner.marks.push_back(marks);
+             !std::mem::replace(&mut inner.scheduled, true)
+         };
+         if schedule {
+@@ -160,6 +179,7 @@ impl Front {
+         if self.closed {
+             return;
+         }
++        self.closing = true;
+         self.put(CLOSE, &[]);
+         self.closed = true;
+         self.hand_over();
+@@ -216,6 +236,129 @@ fn hurry(recording: &Arc<Recording>) {
+ /// Recordings moved ahead since the last line ([`hurry`]).
+ static HURRIED: AtomicU64 = AtomicU64::new(0);
+ 
++/// Whether lists are translated in the order the title recorded them
++/// (`VICTORY_THIN_ORDER`, on unless `0`).
++///
++/// Why: with [`on`] a row of trees went missing for a frame every few seconds
++/// (RX 9070 XT, 2026-12-03). It did not with `VICTORY_THIN=0` nor with one
++/// translating thread, so two lists translated at once are the cause; which
++/// two is not known. What both quiet ways have and this file had not: a list
++/// the title recorded after it had closed another is never translated before
++/// that one. Translated in the call, that is how the title's own threads
++/// run; here a list recorded later could be translated first, and what it
++/// leaves behind for the others (copies made, what is taken for written on
++/// the card) was then there before its time. With the order the row no
++/// longer blinks (the same PC, 2026-12-04).
++///
++/// The order: a recording is not begun to be translated before every
++/// recording the title closed before it began this one is translated to its
++/// end. What the title records side by side on its threads is translated
++/// side by side, as it would be in the calls. Nothing waits for words not
++/// recorded yet, so nothing waits for the title: of the closed recordings
++/// left, the one closed first can always run.
++fn order_on() -> bool {
++    static ON: OnceLock<bool> = OnceLock::new();
++    *ON.get_or_init(|| std::env::var_os("VICTORY_THIN_ORDER").is_none_or(|v| v != "0"))
++}
++
++/// The order of what the title recorded ([`order_on`]): stamps that count
++/// its recordings' beginnings and closings, the closings of the recordings
++/// not translated to their end yet, and what is held back for them (`T`: a
++/// recording).
++struct Order<T> {
++    /// The stamp given last.
++    last: u64,
++    /// The stamps at which the recordings closed and not translated to their
++    /// end yet were closed.
++    pending: std::collections::BTreeSet<u64>,
++    /// Held back: the stamp it began at, and what it is.
++    held: Vec<(u64, T)>,
++}
++
++impl<T> Order<T> {
++    const fn new() -> Self {
++        Order { last: 0, pending: std::collections::BTreeSet::new(), held: Vec::new() }
++    }
++
++    /// The next stamp: a recording begins.
++    fn stamp(&mut self) -> u64 {
++        self.last += 1;
++        self.last
++    }
++
++    /// A recording is closed: the stamp to tell [`Self::finished`] once it
++    /// is translated to its end.
++    fn closed(&mut self) -> u64 {
++        let at = self.stamp();
++        self.pending.insert(at);
++        at
++    }
++
++    /// Whether what began at `began` may be translated now: nothing closed
++    /// before it began is left. (Its own closing is later than its beginning.)
++    fn may_run(&self, began: u64) -> bool {
++        self.pending.first().is_none_or(|&closed| closed >= began)
++    }
++
++    /// Holds `what` back until [`Self::may_run`] says so for `began`.
++    fn hold(&mut self, began: u64, what: T) {
++        self.held.push((began, what));
++    }
++
++    /// The recording closed at `closed` is translated to its end: what may
++    /// run now of what was held back, the earliest first.
++    fn finished(&mut self, closed: u64) -> Vec<T> {
++        self.pending.remove(&closed);
++        if self.held.is_empty() {
++            return Vec::new();
++        }
++        let first = self.pending.first().copied().unwrap_or(u64::MAX);
++        let mut free = Vec::new();
++        let mut i = 0;
++        while i < self.held.len() {
++            if self.held[i].0 <= first {
++                free.push(self.held.swap_remove(i));
++            } else {
++                i += 1;
++            }
++        }
++        free.sort_by_key(|f| f.0);
++        free.into_iter().map(|f| f.1).collect()
++    }
++}
++
++static ORDER: Mutex<Order<Arc<Recording>>> = Mutex::new(Order::new());
++/// Since the last line: recordings held back for the order ([`order_on`]).
++static ORDER_HELD: AtomicU64 = AtomicU64::new(0);
++
++/// The recording closed at `closed` is translated to its end
++/// ([`Order::finished`]): what was held back for it goes among the
++/// recordings to translate, ahead of those that came since.
++fn order_finished(closed: u64) {
++    let free = held(&ORDER).finished(closed);
++    if free.is_empty() {
++        return;
++    }
++    let several = free.len() > 1;
++    {
++        let mut ready = held(&READY);
++        let urgent = urgent_on();
++        for r in free.into_iter().rev() {
++            if urgent && r.submitted_at.load(Relaxed) != 0 {
++                held(&URGENT).push_front(r);
++                URGENT_LEN.fetch_add(1, Relaxed);
++            } else {
++                ready.push_front(r);
++            }
++        }
++    }
++    if several {
++        WORK.notify_all();
++    } else {
++        WORK.notify_one();
++    }
++}
++
+ std::thread_local! {
+     /// This thread translates lists (one of [`start`]'s).
+     static TRANSLATOR: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+@@ -452,6 +595,10 @@ static QUEUED: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
+ #[derive(Default)]
+ struct Inner {
+     chunks: VecDeque<Vec<u64>>,
++    /// For each of `chunks`: the stamp to ask [`Order::may_run`] with before
++    /// it is translated, and the one to tell [`Order::finished`] after (0:
++    /// none; `Front::hand_over`).
++    marks: VecDeque<(u64, u64)>,
+     /// Streams translated (commands may name places in them until the end).
+     kept: Vec<Vec<u64>>,
+     /// It is among [`READY`] or being translated.
+@@ -577,7 +724,7 @@ impl Recording {
+     /// when submitted `URGENT` recordings are waiting for a worker.
+     fn run(self: &Arc<Self>) {
+         loop {
+-            let (chunk, back) = {
++            let (chunk, back, tell) = {
+                 let mut inner = held(&self.inner);
+                 if self.submitted_at.load(Relaxed) == 0
+                     && self.calls.load(Relaxed) < 512
+@@ -589,6 +736,20 @@ impl Recording {
+                     WORK.notify_one();
+                     return;
+                 }
++                // In the title's order (`order_on`): held back while a
++                // recording closed before this one began is not translated
++                // to its end. It stays scheduled; `order_finished` puts it
++                // back among the recordings to translate.
++                if let Some(&(ask, _)) = inner.marks.front()
++                    && ask != 0
++                {
++                    let mut order = held(&ORDER);
++                    if !order.may_run(ask) {
++                        order.hold(ask, self.clone());
++                        ORDER_HELD.fetch_add(1, Relaxed);
++                        return;
++                    }
++                }
+                 let Some(chunk) = inner.chunks.pop_front() else {
+                     inner.scheduled = false;
+                     if inner.waiting_for_back {
+@@ -596,10 +757,11 @@ impl Recording {
+                     }
+                     return;
+                 };
++                let (_, tell) = inner.marks.pop_front().unwrap_or_default();
+                 if inner.back == 0 {
+                     inner.back = back_list(self.kind) as usize;
+                 }
+-                (chunk, inner.back as This)
++                (chunk, inner.back as This, tell)
+             };
+             let began = std::time::Instant::now();
+             if self.began.load(Relaxed) == 0 {
+@@ -607,6 +769,9 @@ impl Recording {
+             }
+             let waited = WAITED.get();
+             let (calls, closed, work) = translate(back, &chunk, || self.abandoned.load(Acquire));
++            if tell != 0 {
++                order_finished(tell);
++            }
+             self.work.fetch_add(work, Relaxed);
+             self.waited.fetch_add(WAITED.get().saturating_sub(waited), Relaxed);
+             let us = began.elapsed().as_micros() as u64;
+@@ -645,6 +810,12 @@ impl Recording {
+ impl Drop for Recording {
+     fn drop(&mut self) {
+         let inner = self.inner.get_mut().unwrap_or_else(|e| e.into_inner());
++        // (Closed and never translated: nothing waits for it any longer.)
++        for (_, tell) in inner.marks.drain(..) {
++            if tell != 0 {
++                order_finished(tell);
++            }
++        }
+         give_back(inner.chunks.drain(..).chain(std::mem::take(&mut inner.kept)).collect());
+         if inner.back != 0 {
+             if !inner.closed {
+@@ -737,6 +908,10 @@ fn start() {
+         }
+     }
+     tracing::info!(threads, "list calls are written down and translated by threads of ours (VICTORY_THIN=1)");
++    tracing::info!(
++        on = order_on(),
++        "a list is not translated before those the title closed before it began it (VICTORY_THIN_ORDER=0: as their words come)"
++    );
+ }
+ 
+ /// The recordings of submitted lists, in order (one that was not begun is left
+@@ -775,6 +950,18 @@ pub(crate) fn line(frames: f64) {
+     let late = [LATE[0].swap(0, Relaxed), LATE[1].swap(0, Relaxed), LATE[2].swap(0, Relaxed)];
+     let queued = [QUEUED[0].swap(0, Relaxed), QUEUED[1].swap(0, Relaxed), QUEUED[2].swap(0, Relaxed)];
+     let longest = std::mem::take(&mut *held(&LONGEST));
++    if order_on() {
++        let (waiting, pending) = {
++            let order = held(&ORDER);
++            (order.held.len(), order.pending.len())
++        };
++        tracing::info!(
++            "lists translated in the title's order (VICTORY_THIN_ORDER): {:.1} lists a frame held back for earlier ones; held back now {}, closed and not translated yet {}",
++            ORDER_HELD.swap(0, Relaxed) as f64 / frames,
++            waiting,
++            pending
++        );
++    }
+     tracing::info!(
+         "list calls translated by threads of ours per frame (VICTORY_THIN): {:.0} in {:.1} ms (all threads), {:.1} lists, {:.1} pieces; left in the middle {:.2}; \
+          submitted before translated: {:.1} lists, {:.1} ms late in all, the latest {:.1} ms, moved ahead (VICTORY_THIN_URGENT) {:.1}; \
+@@ -1392,6 +1579,39 @@ mod tests {
+ 
+     /// Every method of the tables that records is written down too: what is
+     /// left in both tables alike records nothing.
++    /// The order of [`order_on`]: what the title records side by side runs
++    /// side by side; what it began after it closed something waits for it.
++    #[test]
++    fn a_list_waits_for_those_closed_before_it_began() {
++        // c is closed before d begins; e begins while d is recorded.
++        let mut order = Order::<char>::new();
++        let c = order.stamp();
++        let c_closed = order.closed();
++        let d = order.stamp();
++        let e = order.stamp();
++        let d_closed = order.closed();
++        let e_closed = order.closed();
++        assert!(order.may_run(c));
++        assert!(!order.may_run(d) && !order.may_run(e));
++        order.hold(e, 'e');
++        order.hold(d, 'd');
++        // The earliest first; d and e do not wait for each other.
++        assert_eq!(order.finished(c_closed), ['d', 'e']);
++        assert!(order.may_run(d) && order.may_run(e));
++        // f begins after d is closed and before d is translated.
++        let f = order.stamp();
++        assert!(!order.may_run(f));
++        order.hold(f, 'f');
++        assert!(order.finished(e_closed).is_empty());
++        assert_eq!(order.finished(d_closed), ['f']);
++        assert!(order.pending.is_empty() && order.held.is_empty());
++        // Whatever is left, the recording closed first of it may run: it
++        // began before it was closed.
++        let (g, g_closed) = (order.stamp(), order.closed());
++        let (h, _) = (order.stamp(), order.closed());
++        assert!(g < g_closed && order.may_run(g) && !order.may_run(h));
++    }
++
+     #[test]
+     fn every_recording_method_is_written_down() {
+         const NOTHING: [usize; 16] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 28, 29, 33, 34, 73, 99, 124];
