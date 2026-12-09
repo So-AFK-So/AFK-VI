@@ -51,6 +51,7 @@ quedan el parche de luz y uno pequeño de conducción. Fps reales, máxima calid
 | v3 = v0.5.0 (30) | 29,8 | 29,7 | 29,6 | 28,3 | 29,3 |
 | v5 = v0.7.0 (30), 6 h 20 min | 29,9 | 29,9 | 29,6 | 27,8 | 29,4 |
 | **v6 = v0.10.0 (30)** (la que uso) | 30,0 | 30,0 | 29,8 | 28,4 | **29,8** |
+| v6 (30), 2 h 52 min, noche del 9-12, sin cuelgues | 30,0 | 30,0 | 29,9 | 28,9 | 29,7 |
 | v6 (40) | 39,4 | 38,1 | 33,4 | 30,9 | 38,3 |
 
 - **Se queda el tope de 30.** A 40 el programa llega, pero el ritmo salta entre 26 y 40 y se
