@@ -1,0 +1,63 @@
+diff --git a/crates/victory-hle/src/vehicle.rs b/crates/victory-hle/src/vehicle.rs
+index 17d8874a..046fc85c 100644
+--- a/crates/victory-hle/src/vehicle.rs
++++ b/crates/victory-hle/src/vehicle.rs
+@@ -522,6 +522,25 @@ pub(crate) fn seated(pad: PadState, keys: &[KeyState], mouse: PadState) -> PadSt
+         return pad;
+     }
+     let seat = seat();
++    // Page Down (afk): the on-foot controls by hand while seated (F6 to F9
++    // are the indirect light's keys, and a short keyboard has no Insert). The title counts
++    // some scripted scenes as "driving" (a wheelchair pushed by someone else,
++    // 9 Dec 2026), and there the mouse's left button has to stay the right
++    // trigger to shoot. Pressed again, or once out of the seat, it is undone.
++    static ON_FOOT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++    static KEY_WAS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++    let key = keys.iter().any(|k| k.virtual_key == 0x22);
++    if seat != Seat::Driver {
++        ON_FOOT.store(false, Ordering::Relaxed);
++    } else if key && !KEY_WAS.load(Ordering::Relaxed) {
++        let on = !ON_FOOT.load(Ordering::Relaxed);
++        ON_FOOT.store(on, Ordering::Relaxed);
++        tracing::info!(on_foot_controls = on, "vehicle controls: Page Down, the on-foot controls by hand while seated");
++    }
++    KEY_WAS.store(key, Ordering::Relaxed);
++    if ON_FOOT.load(Ordering::Relaxed) {
++        return pad;
++    }
+     let (wheel_open, menu_or_shop) = if seat == Seat::Driver {
+         hud_state()
+     } else {
+@@ -547,16 +566,24 @@ fn seated_overrides(pad: PadState, keys: &[KeyState], mouse: PadState, wheel_ope
+     // bindings use the sides (`0xA0..=0xA3`), not the generic `0x10..=0x12`.
+     // Exclude Enter (`0x0D`) from driving lean so Enter still confirms in
+     // pause/phone/shop menus while seated in a vehicle.
+-    let shift = bindings.held(Action::Sprint, |vk| vk != 0x0D && held(vk));
+-    let ctrl = bound(Action::Crouch);
++    // `VICTORY_DRIVING_LEAN=0` (afk): the Sprint / Crouch keys keep their own
++    // buttons at the wheel instead of leaning. GTA VI has the handbrake and
++    // the "hold to refuel" prompt on A and the horn on L3, so with the lean
++    // on, the key the prompt names (Sprint's first key) did nothing in a car.
++    static LEAN: std::sync::LazyLock<bool> =
++        std::sync::LazyLock::new(|| !std::env::var("VICTORY_DRIVING_LEAN").is_ok_and(|v| v.trim() == "0"));
+     let mut pad = pad;
+-    if shift {
+-        pad.buttons &= !A; // sprint yields to lean
+-    }
+-    if ctrl {
+-        pad.buttons &= !LEFT_STICK; // crouch / horn yields to lean
++    if *LEAN {
++        let shift = bindings.held(Action::Sprint, |vk| vk != 0x0D && held(vk));
++        let ctrl = bound(Action::Crouch);
++        if shift {
++            pad.buttons &= !A; // sprint yields to lean
++        }
++        if ctrl {
++            pad.buttons &= !LEFT_STICK; // crouch / horn yields to lean
++        }
++        pad.left_y = f32::from(u8::from(shift)) - f32::from(u8::from(ctrl));
+     }
+-    pad.left_y = f32::from(u8::from(shift)) - f32::from(u8::from(ctrl));
+     let gas = f32::from(u8::from(bound(Action::Forward)));
+     let brake = f32::from(u8::from(bound(Action::Back)));
+     // While the radial wheel is up the mouse's left / right buttons stay

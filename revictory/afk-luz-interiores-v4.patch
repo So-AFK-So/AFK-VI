@@ -1,0 +1,128 @@
+diff --git a/crates/victory-gpu/src/shader_cache.rs b/crates/victory-gpu/src/shader_cache.rs
+index 9f5e3c5..92461c7 100644
+--- a/crates/victory-gpu/src/shader_cache.rs
++++ b/crates/victory-gpu/src/shader_cache.rs
+@@ -552,6 +552,16 @@ pub fn translation_hex() -> String {
+     blake3::Hash::from(build()).to_hex().to_string()
+ }
+ 
++/// The name of `container` (16 hex digits of its BLAKE3, as run logs give it) when it is one
++/// of the programs whose pixel loops run longer (`VICTORY_LONG_LOOPS`, see
++/// `victory_shader::emit::long_loop_program`). Those few are translated each run, outside the
++/// cache: an entry cached before (loops cut at 128) must not be served, and every other entry
++/// keeps its key. (Ported from AFK-VI / VIctory-Neo.)
++fn long_loop_program(container: &[u8]) -> Option<String> {
++    let hash = blake3::hash(container).to_hex()[..16].to_owned();
++    victory_shader::emit::long_loop_program(&hash).then_some(hash)
++}
++
+ /// Puts the translation of `container` into the cache before any title asks
+ /// for it (`victory shaders`): whether it was there already, or why it does
+ /// not translate. The host is opened first, as a run does: what the card
+@@ -560,6 +570,10 @@ pub fn precompile(container: &[u8]) -> Result<bool, String> {
+     let _ = crate::host::host();
+     let misses = MISSES.load(Ordering::Relaxed);
+     let translate = |c: &[u8]| victory_shader::emit::translate(c).map_err(|e| e.to_string());
++    if let Some(hash) = long_loop_program(container) {
++        victory_shader::emit::with_program(&hash, || translate(container))?;
++        return Ok(false);
++    }
+     let shader = match CACHE.get() {
+         Some(cache) => cached_with_pack(cache, PACK.get(), &build(), SOURCE, container, translate, true)?,
+         None => translate(container)?,
+@@ -668,6 +682,9 @@ fn host_shader_as(container: &[u8], mask: Option<PixelMask>) -> Result<HostShade
+         }
+         .map_err(|e| e.to_string())
+     };
++    if let Some(hash) = long_loop_program(container) {
++        return victory_shader::emit::with_program(&hash, || translate(container));
++    }
+     // The title's batch culling programs get a floor under their stores
+     // through the whole-heap view ([`CULLS`], [`cull_floor_mb`]): their
+     // stray adds at the heap's first bytes crash the title. Translated anew
+diff --git a/crates/victory-shader/src/emit/lower/export.rs b/crates/victory-shader/src/emit/lower/export.rs
+index b91fafa..be07547 100644
+--- a/crates/victory-shader/src/emit/lower/export.rs
++++ b/crates/victory-shader/src/emit/lower/export.rs
+@@ -495,6 +495,7 @@ impl<'a> Lower<'a> {
+         // loop cut at 64 it ran 90 frames. Raise them again once shaders
+         // stop reading data that is not there yet.)
+         let limit = match super::super::loop_limit() {
++            LOOP_LIMIT if self.s.pixel && super::long_loops() => 1 << 12,
+             LOOP_LIMIT if self.s.pixel => 1 << 7,
+             LOOP_LIMIT if self.s.mesh.is_some() || self.s.threads.is_none() => 1 << 8,
+             LOOP_LIMIT => 1 << 12,
+diff --git a/crates/victory-shader/src/emit/lower/mod.rs b/crates/victory-shader/src/emit/lower/mod.rs
+index 2bb3b32..67dfe28 100644
+--- a/crates/victory-shader/src/emit/lower/mod.rs
++++ b/crates/victory-shader/src/emit/lower/mod.rs
+@@ -620,6 +620,55 @@ struct Lower<'a> {
+ // shortcut: a genuine loop of more iterations than this is cut short too.
+ pub(super) const LOOP_LIMIT: u32 = 1 << 20;
+ 
++thread_local! {
++    /// The program being translated on this thread (16 hex digits of the container's BLAKE3, as
++    /// run logs name it), for the settings that name programs ([`long_loops`]); empty: unknown.
++    static PROGRAM: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
++}
++
++/// Runs `f` (a translation) with `hash` as the program being translated.
++pub fn with_program<T>(hash: &str, f: impl FnOnce() -> T) -> T {
++    PROGRAM.with(|p| hash.clone_into(&mut p.borrow_mut()));
++    let out = f();
++    PROGRAM.with(|p| p.borrow_mut().clear());
++    out
++}
++
++/// The pixel programs whose loops may run 4,096 iterations and not the 128 a pixel loop is cut
++/// at ([`Lower::count_iteration`]): `VICTORY_LONG_LOOPS` (a comma list of 16 hex digits as run
++/// logs name programs; `0`: none), unset the title's three that fill the environment BRDF
++/// table (`PS_IntegrateEnvBRDF`, its `_Beckmann` and `_ThinFilm`). Each runs three loops of
++/// 1,024 samples a pixel over a small table, once; cut at 128 the table was never written and
++/// everything lit indirectly came out at half to two thirds of the console's light.
++/// Carried from VIctory-Neo (its item 16, found by gtport646: the cell's paper went from
++/// 0.66/0.45/0.38 of the console's to 0.94/0.75/0.65, eight launches, no device lost). The
++/// three hashes are the same in this title's runs here (logged as "shader translated
++/// stage=pixel hash=a467d848ace5810d"). Named programs only: the cap is there because loops
++/// that read counts the host has not got yet ran to it in every lane and lost the card.
++const LONG_LOOP_PROGRAMS: [&str; 3] = ["a467d848ace5810d", "8992ac65c3b6b5eb", "f9b6e2728e0628b0"];
++
++fn long_loop_list() -> &'static [String] {
++    static LIST: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
++    LIST.get_or_init(|| match std::env::var("VICTORY_LONG_LOOPS") {
++        Err(_) => LONG_LOOP_PROGRAMS.iter().map(|h| (*h).to_owned()).collect(),
++        Ok(v) => v
++            .split(',')
++            .map(|h| h.trim().to_ascii_lowercase())
++            .filter(|h| !h.is_empty() && h != "0")
++            .collect(),
++    })
++}
++
++/// Whether the program named `hash` (16 hex digits) gets the longer pixel loops.
++pub fn long_loop_program(hash: &str) -> bool {
++    !hash.is_empty() && long_loop_list().iter().any(|h| hash.starts_with(h.as_str()))
++}
++
++/// Whether the program being translated on this thread gets the longer pixel loops.
++pub(super) fn long_loops() -> bool {
++    PROGRAM.with(|p| long_loop_program(&p.borrow()))
++}
++
+ /// Host groups per console group of a mesh program whose outputs pass the
+ /// host's 32 KiB at 128 vertices ([`Lower::mesh_fit`]). Its vertices fall in
+ /// four quarters of [`MESH_QUARTER`]; host group `g` runs console group
+diff --git a/crates/victory-shader/src/emit/mod.rs b/crates/victory-shader/src/emit/mod.rs
+index 41616da..beccd3f 100644
+--- a/crates/victory-shader/src/emit/mod.rs
++++ b/crates/victory-shader/src/emit/mod.rs
+@@ -148,7 +148,8 @@ pub fn position_row(dxil: &[u8]) -> Option<u32> {
+ pub use sampler::StaticSampler;
+ pub use lower::{
+     bvh_va_cache_on, hdr_clamp_on, host_hw_bvh_active, host_hw_bvh_opcode, host_native_fp16,
+-    host_nvidia, host_settings, hw_bvh_switch, lds_bounds_on, legacy_mul_key, mesh_split_on,
++    host_nvidia, host_settings, hw_bvh_switch, lds_bounds_on, legacy_mul_key, long_loop_program,
++    mesh_split_on, with_program,
+     nan_scrub_key, nvidia_mode, parse_nvidia_mode, quad_guard_key, quad_guard_on, set_host_hw_bvh,
+     set_host_max_wave, set_host_native_fp16, set_host_nvidia, set_host_rdna, set_thread_max_wave,
+ };

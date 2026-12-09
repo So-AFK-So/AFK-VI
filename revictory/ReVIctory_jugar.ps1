@@ -20,4 +20,7 @@ $fsrArgs = if ($FsrVersion -eq '4') { @{ Fsr4K = $Fsr; FsrVersion = '4' } } else
 if ($Victory) { $vic.Victory = Join-Path $repo $Victory }
 foreach ($s in $Switches) { $vic[$s] = $true }   # p. ej. 'NoPcQuality'
 if (-not $SinFrameGen) { $vic.FrameGen = $true }
+# (El vigilante de temperatura del SSD se quito el 8-12: Windows solo da ese dato a un programa con permisos de administrador.)
+# play.ps1 (v0.7.0+) lanza 'victory warm --check 2>$null'; con 'Stop' PowerShell 5 lo toma por error y corta.
+$ErrorActionPreference = 'Continue'
 .\scripts\play.ps1 @vic -Exe $exe -Log @fsrArgs -SkipIntro -Build $Build -More ($Extra + @{ VICTORY_LOG_FILE = $log })

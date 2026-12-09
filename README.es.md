@@ -39,6 +39,35 @@ memoria (PR #3 de FeelsGoodMan2) y la luz corregida: 28,3 / 24,3 / 22,4 / 19,5 f
 la carga de la escena, frente a 22,8 / 19,5 / 16,1 / 16,6 con AFK-VI. Scripts e instrucciones en
 [revictory/](revictory/README.md).
 
+## Actualización 9-12-2026: ReVIctory v0.10.0 ("v6") — 30 fps casi siempre, con teclado y ratón
+
+El autor sacó cuatro versiones en cinco días (v0.6.0 → v0.10.0): teclado y ratón propios (ratón
+directo a la cámara, conducción con teclado, teclas reasignables y avisos en pantalla con las
+teclas), arreglo del cuelgue de la gráfica 0x887A0006 y muchas optimizaciones para AMD. Aquí solo
+quedan el parche de luz y uno pequeño de conducción. Fps reales, máxima calidad, 4K con FSR 4:
+
+| Versión (tope) | Ligera | Media | Cargada | Muy cargada | Media |
+|---|---:|---:|---:|---:|---:|
+| v3 = v0.5.0 (30) | 29,8 | 29,7 | 29,6 | 28,3 | 29,3 |
+| v5 = v0.7.0 (30), 6 h 20 min | 29,9 | 29,9 | 29,6 | 27,8 | 29,4 |
+| **v6 = v0.10.0 (30)** (la que uso) | 30,0 | 30,0 | 29,8 | 28,4 | **29,8** |
+| v6 (40) | 39,4 | 38,1 | 33,4 | 30,9 | 38,3 |
+
+- **Se queda el tope de 30.** A 40 el programa llega, pero el ritmo salta entre 26 y 40 y se
+  nota menos fluido que 30 fijos; además el PC se reinició tres veces en una hora a 40.
+- La v0.10.0 apaga el suavizado propio del juego y salía una neblina punteada en las aberturas
+  de interiores. `VICTORY_KEEP_GAME_TAA=1` lo vuelve a encender y la neblina desaparece.
+- **Teclado y ratón:** el ratón directo del autor va fluido. `bindings-ejemplo.txt` adapta las
+  teclas al reparto de GTA VI (Shift correr, Espacio saltar, Ctrl agacharse, R golpear, Q modo
+  foco, M mapa, flecha arriba teléfono). `afk-conduccion-v6.patch`: en vehículo, Espacio y Shift
+  conservan su botón (freno de mano / repostar, claxon), y **AvPág** devuelve los controles de a
+  pie estando sentado (escena de la silla de ruedas, donde hay que disparar).
+- **Reinicios del PC:** 11 desde el 2-12, con cualquier tope y versión (errores `0x154` y `0x7A`,
+  y Windows nunca pudo guardar el informe). Apunta al SSD o a la RAM, no al juego. El lanzador 43
+  quita el ahorro de energía del disco como primera prueba.
+- **Otros repos revisados (9-12):** LarpCity, VIctory-Fast y RAZDA4A Wave 11. Ninguno mejora esta
+  configuración en 4K. Detalles en [README.md](README.md) y [revictory/](revictory/README.md).
+
 ## Actualización 4-12-2026: ReVIctory v0.5.0 — 29,3 fps de media e interiores arreglados
 
 El autor publicó las versiones 0.3.0 a 0.5.0 (interiores rehechos con la máscara de interior del

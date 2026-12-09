@@ -71,6 +71,52 @@ release build has no counters to measure them). FSR *balanced* (2258×1270) inst
 faces sometimes lose their skin for a while; bright dust specks indoors; interiors lit by
 lamps are dark (ReVIctory's F7 raises its fill light).
 
+## Update 2026-12-09: ReVIctory v0.10.0 ("v6") — 30 fps held almost everywhere, keyboard and mouse
+
+Four upstream releases in five days (v0.6.0 → v0.10.0) did most of the work: the author's own
+keyboard and mouse (direct 1:1 mouse camera, keyboard driving, rebindable keys, on-screen key
+prompts), a fix for the 0x887A0006 GPU hang, and a long list of AMD-side optimizations
+(lighter ambient light, reclaimed VRAM copies, draw-thread work). Carried here now: the light
+patch and a small driving patch. Same PC, max quality, FSR 4 quality + frame generation,
+borderless 4K, fps by scene load:
+
+| Version (cap) | Light | Medium | Heavy | Very heavy | Average |
+|---|---:|---:|---:|---:|---:|
+| v3 = v0.5.0 (30) | 29.8 | 29.7 | 29.6 | 28.3 | 29.3 |
+| v4 = v0.6.0 + thin split (30) | 29.7 | 29.7 | 28.8 | 26.6 | 28.7 |
+| v5 = v0.7.0 + `663aedc` (30), 6 h 20 min | 29.9 | 29.9 | 29.6 | 27.8 | 29.4 |
+| **v6 = v0.10.0 (30)**, 43 min | 30.0 | 30.0 | 29.8 | 28.4 | **29.8** |
+| v6 (30), 2 h 39 min, busier route | 29.9 | 29.6 | 27.7 | 25.8 | 29.4 |
+| v6 (40), 28 min | 39.4 | 38.1 | 33.4 | 30.9 | 38.3 |
+| v4 uncapped | 40.0 | 34.4 | 31.3 | 28.6 | 34.0 |
+
+- **The 30 cap stays.** At 40 the program keeps up (87 % of the time at 35 or more), but the
+  frame pace swings between 26 and 40 and it feels less smooth than a flat 30; and this PC
+  rebooted three times in an hour at 40 (see below). The dense city is CPU-bound: lower
+  render resolution or FSR balanced gives nothing.
+- **v0.10.0 turns the title's own TAA off when FSR is on.** Here that left a dotted haze in
+  bright openings of interiors and trails behind people. `VICTORY_KEEP_GAME_TAA=1` brings it
+  back (fixed, confirmed by eye); it may cost about 2 fps in the heaviest scenes.
+- **Keyboard and mouse** (`-Teclado`): the author's direct mouse camera feels right; our own
+  stick-based mouse patches (`afk-teclado-raton-*`) are no longer needed. The author's default
+  keys follow GTA V's button layout, which GTA VI changed, so `bindings-ejemplo.txt` remaps
+  them (Shift run, Space jump, Ctrl crouch, R melee, Q focus mode, M map, Up phone).
+  `afk-conduccion-v6.patch`: at the wheel, Space and Shift keep their buttons (handbrake /
+  "hold to refuel", horn) instead of leaning the bike (`VICTORY_DRIVING_LEAN=0`); and
+  **Page Down** hands the on-foot controls back while seated, for scripted scenes the title
+  counts as driving (the wheelchair outside the hospital, where the left button must shoot).
+- **Reboots.** This PC has rebooted itself 11 times since 12-02 while playing, at any cap and
+  on every version: bugcheck `0x154` at first, `0x7A` (kernel data in-page error) once Windows
+  memory compression was turned off, and every time Windows could not write the crash dump.
+  The game cannot cause that on its own; it points at the SSD (Kingston Fury Renegade 2 TB) or
+  the RAM. Launcher 43 turns off the SSD/PCIe power saving as a cheap test; firmware update
+  and a one-module RAM test are next. Long sessions (6 h on 12-08) do pass.
+- **Other forks checked for this card (12-09):** LarpCity (`gamingwithhomie/larp`, the
+  former VIctory-AMD-UM) has an AMD channel with fixes for an RX 9070 shader-compiler crash
+  (not this PC's failure); VIctory-Fast publishes 36.5 fps on the same CPU and card at 1440p
+  without ray tracing but has not moved since 11-30; RAZDA4A Wave 11's 48–52 fps on a 9070 XT
+  is Series S, 1080p, a static scene. None beats this setup at 4K, so it stays on ReVIctory.
+
 ## Update 2026-12-04: ReVIctory v0.5.0 — 29.3 fps average, interiors fixed
 
 ReVIctory v0.3.0–v0.5.0 landed overnight (about 60 commits): the no-RT stand-in was rebuilt
@@ -169,6 +215,9 @@ same day.
 
 ## Known issues
 
+(These are for the RAZDA4A build. For ReVIctory, see the 2026-12-09 update above and
+[revictory/README.md](revictory/README.md); that is the version in use.)
+
 - Not 30 fps everywhere; dense city streets sit at 17–19 rendered fps.
 - Faces sometimes stretch for a moment while their pipelines are still being made.
 - One compute pipeline is never made: AMD's shader compiler crashes on it every run
@@ -178,6 +227,10 @@ same day.
 - With 32 GB of RAM the game runs close to the limit: close browsers and Discord first.
 
 ## Use
+
+**ReVIctory (in use):** follow the steps in [revictory/README.md](revictory/README.md).
+
+**RAZDA4A build (older):**
 
 1. Install RAZDA4A XEN Wave 15 as its own instructions say ([docs/README-RAZDA4A.md](docs/README-RAZDA4A.md)).
 2. Install Rust and the MSVC build tools, then from this folder:
